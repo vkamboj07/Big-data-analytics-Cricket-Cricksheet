@@ -199,6 +199,21 @@ def win_probability_curve(conn, match_id: str) -> pd.DataFrame:
             {"match_id": str(match_id)},
         )
 
+    sqlite_db = Path(__file__).parent / "data_cache" / "cricket_top10.db"
+    if sqlite_db.exists():
+        import sqlite3
+        sql_conn = sqlite3.connect(sqlite_db)
+        try:
+            df = pd.read_sql_query(
+                "SELECT * FROM curves WHERE match_id = ? ORDER BY ball_seq",
+                sql_conn,
+                params=(str(match_id),),
+            )
+            if not df.empty:
+                return df
+        finally:
+            sql_conn.close()
+
     df = conn.table("win_probability_by_ball")
     curve = df[df["match_id"].astype(str) == str(match_id)]
     wpa = conn.table("wpa_by_ball")
@@ -208,14 +223,51 @@ def win_probability_curve(conn, match_id: str) -> pd.DataFrame:
     return curve.merge(wpa, on="ball_seq", how="left").sort_values("ball_seq")
 
 
-def available_matches(conn, limit: int = 500) -> pd.DataFrame:
-    """List available matches with team names and dates."""
+def available_matches(conn, limit: int = 500, team_filter: Optional[str] = None, format_filter: Optional[str] = None) -> pd.DataFrame:
+    """List available top-10 matches with team names, dates, and venues."""
     if conn.mode == "hive":
+        clause = ""
+        params = {}
+        if team_filter and team_filter != "All Teams":
+            clause += " AND (m.team1 = %(team)s OR m.team2 = %(team)s)"
+            params["team"] = team_filter
+        if format_filter and format_filter != "All Formats":
+            clause += " AND m.match_type = %(fmt)s"
+            params["fmt"] = format_filter
         return conn.query(
             "SELECT DISTINCT w.match_id, m.team1, m.team2, m.match_date, m.match_type, m.venue, m.winner "
             "FROM win_probability_by_ball w JOIN matches m ON w.match_id = m.match_id "
-            f"ORDER BY m.match_date DESC LIMIT {int(limit)}"
+            f"WHERE 1=1 {clause} ORDER BY m.match_date DESC LIMIT {int(limit)}",
+            params,
         )
+
+    sqlite_db = Path(__file__).parent / "data_cache" / "cricket_top10.db"
+    if sqlite_db.exists():
+        import sqlite3
+        sql_conn = sqlite3.connect(sqlite_db)
+        try:
+            query = "SELECT match_id, team1, team2, match_date, match_type, venue, winner FROM matches WHERE 1=1"
+            params = []
+            if team_filter and team_filter != "All Teams":
+                query += " AND (team1 = ? OR team2 = ?)"
+                params.extend([team_filter, team_filter])
+            if format_filter and format_filter != "All Formats":
+                query += " AND match_type = ?"
+                params.append(format_filter)
+            query += f" ORDER BY match_date DESC LIMIT {int(limit)}"
+            return pd.read_sql_query(query, sql_conn, params=params)
+        finally:
+            sql_conn.close()
+
+    tsv_top10 = Path(__file__).parent / "data_cache" / "top10_matches.tsv"
+    if tsv_top10.exists():
+        df = pd.read_csv(tsv_top10, sep="\t")
+        if team_filter and team_filter != "All Teams":
+            df = df[(df["team1"] == team_filter) | (df["team2"] == team_filter)]
+        if format_filter and format_filter != "All Formats":
+            df = df[df["match_type"] == format_filter]
+        return df.head(limit)
+
     df = conn.table("win_probability_by_ball")
     ids = df[["match_id"]].drop_duplicates().head(limit)
     try:
