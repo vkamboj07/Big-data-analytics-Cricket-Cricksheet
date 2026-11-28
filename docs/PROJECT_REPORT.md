@@ -14,7 +14,7 @@ Team names, individual contributions, real timeline dates and any user feedback 
 
 ## 1. Project overview and executive summary
 
-**What was built.** A system that reads about 22,800 ball-by-ball cricket match files (about 11.5 million deliveries, 3.8 GB of JSON) from Cricsheet, stores them in a Hadoop cluster, and produces after every delivery of a run chase the estimated probability that the chasing team wins. It also computes how much each ball moved that probability, per-bowler statistics by phase of the innings, and a batter-versus-bowler lookup. The results are explored in a 12-view Streamlit dashboard.
+**What was built.** A system that reads about 22,800 ball-by-ball cricket match files (about 11.5 million deliveries, 3.8 GB of JSON) from Cricsheet, stores them in a Hadoop cluster, and produces after every delivery of a run chase the estimated probability that the chasing team wins. It also computes how much each ball moved that probability, per-bowler statistics by phase of the innings, and a batter-versus-bowler lookup. The results are explored in a five-module Streamlit dashboard.
 
 **Where it stands (all verified in this project):**
 
@@ -25,11 +25,11 @@ Team names, individual contributions, real timeline dates and any user feedback 
 | Best model on unseen seasons | Logistic Regression: AUC 0.9172, Brier 0.1170, Log-Loss 0.3629. The production Gradient-Boosted Trees model: AUC 0.9158, Brier 0.1183, Log-Loss 0.3670, accuracy 82.8% |
 | Synopsis targets (AUC >= 0.82, Brier <= 0.18, Log-Loss <= 0.50) | All three met on held-out data |
 | Cluster | 10-container Docker Compose cluster on one Windows laptop, rebuilt from scratch once and re-verified |
-| Outputs | 10 Hive tables, a MapReduce job independently cross-checked, 12 dashboard views |
+| Outputs | 10 Hive tables, a MapReduce job independently cross-checked, 5 dashboard modules |
 
 **What is honestly not done.** No LSTM or other sequence model; no XGBoost, SVM, Decision Tree or Voting ensemble (three models are compared: GBT, Logistic Regression, Random Forest); opponent-form and venue features were built and tested but are **not** in the production model; the batter-vs-bowler data is a lookup, not a model input; explanation is global (which feature groups matter) rather than per prediction; there is no live data feed, no continuous integration, no test that runs the Spark code, and no real-user evaluation. The cluster has a single data node, so it is a pseudo-distributed deployment, not a demonstration of cluster speed-up or fault tolerance.
 
-**Overall readiness (my assessment, Section 10).** Strong, well-verified technical core and unusually honest evaluation; weaker on packaging (latest changes not yet committed, outdated charter numbers), on testing of the Spark code, and on team/individual evidence.
+**Overall readiness (my assessment, Section 10).** Strong, well-verified technical core and unusually honest evaluation; weaker on packaging (the data fix not yet merged into `main`, outdated charter numbers), on testing of the Spark code, and on team/individual evidence.
 
 ---
 
@@ -124,7 +124,7 @@ Produce a ball-by-ball chase win probability whose quality is measured on matche
 Cluster definition, ETL and feature code, MapReduce job, Hive DDL, trained models and scored tables, dashboard, synopsis, literature survey, and this report.
 
 ### 3.7 What it can and cannot do today
-**Can:** score every historical chase ball by ball; score any hypothetical state typed into the what-if view (a Spark job inside the cluster, or a smaller, clearly labelled offline model if that fails); rank bowlers by phase; look up batter-bowler records; show model quality and importance.
+**Can:** score every historical chase ball by ball; score a hypothetical state (the dashboard's what-if module uses a smaller, clearly labelled offline model; the API uses the production model in the cluster); rank bowlers by phase (Hive and MapReduce outputs); look up batter-bowler records; show model quality and importance.
 **Cannot:** ingest a live match; explain a single prediction; predict the first innings or Test matches; handle super overs (excluded); be deployed beyond one laptop.
 
 ---
@@ -138,7 +138,7 @@ Teach a computer, from past chases, how often teams in a given situation (runs n
 It uses far more context than overs and wickets; it recalculates after every ball; it is tested only on later seasons than it was trained on; and it checks whether its percentages are honest.
 
 ### 4.3 User journey (implemented)
-1. Open the dashboard. 2. Pick a match in **Dynamic Win Probability & WPA**: see the win-probability curve, win-probability-added bars and the five biggest swings (**Match Explorer** shows the score progression and result). 3. Open **Model Evaluation & Scorecard** to see how good the models are and what they rely on. 4. Use **Head-to-Head & Matchups** and **Bowling Analytics & Economy** for player insight. 5. Use the **What-If Win Simulator** to type a hypothetical situation and get a probability.
+1. Open the dashboard. 2. In **Live Match Centre & Chase Dynamics**, pick a match between ICC Top 10 nations: see the win-probability curve, win-probability-added bars and the five biggest swings. 3. Open **Model Performance & Evaluation** to see how good the models are and what they rely on. 4. Use **Player Arena & 1-on-1 Duel** for head-to-head records. 5. Use the **What-If Match & Over Simulator** to try a situation (offline model; player effects are hand-set illustrations).
 
 ### 4.4 Main features and purpose
 | Feature | Purpose |
@@ -173,14 +173,14 @@ A seven-stage pipeline plus nine follow-on work items were built and verified on
 | `hive/` | `01`-`10_*.hql` table definitions, `run_all.sh` |
 | `features/` | Match-state, player-form, training-table, opponent, venue and matchup-lookup builders |
 | `ml/` | Training, scoring, calibration, WPA, model comparison, feature importance, evaluation and verification scripts, what-if scorer |
-| `dashboard/` | `app.py` (12 views), `data_access.py` (Hive-first with TSV fallback), `export_snapshots.sh` |
+| `dashboard/` | `app.py` (five modules), `data_access.py` (Hive-first with TSV fallback), `export_snapshots.sh` |
 | `docker/`, `docker-compose.yml`, `hadoop.env` | The 10-container cluster |
 | `backend/` | `main.py`, a FastAPI service (not used by the dashboard) |
 | `tests/` | The local test suite |
 
 ### 5.3 Frontend and backend
-- **Frontend:** a Streamlit app with 12 views (overview, match explorer, win probability and WPA, batting, bowling and phase economy, match phases, player deep-dive, head-to-head matchups, venue and toss, pipeline monitoring, model scorecard, what-if simulator). Charts use Altair. The test suite runs every view and its sub-modes headlessly with Streamlit's `AppTest` with no exceptions.
-- **Backend:** `backend/main.py` is a small FastAPI service over the same data functions, with endpoints for overview figures, matches, win-probability curves, bowler economy, matchups, model comparison and what-if scoring. The dashboard does not use it: it reads TSV snapshots exported from Hive (`export_snapshots.sh`) and summaries built by `generate_analytical_cache.py`, and its what-if view shells out to `docker exec spark-master spark-submit ml/predict_live_state.py`.
+- **Frontend:** a Streamlit app with five modules (live match centre, player arena and duel, what-if and over simulator, Big Data engine and pipeline, model performance). Charts use Altair. The test suite renders every module and runs its simulations headlessly with Streamlit's `AppTest`.
+- **Backend:** `backend/main.py` is a small FastAPI service over the same data functions, with endpoints for overview figures, matches, win-probability curves, bowler economy, matchups, model comparison and what-if scoring. The dashboard does not use it: it reads TSV snapshots exported from Hive (`export_snapshots.sh`), and its what-if module uses the offline model. The API's what-if endpoint shells out to `docker exec spark-master spark-submit ml/predict_live_state.py`.
 
 ### 5.4 Database design and data flow
 Raw JSON, then Parquet (`deliveries`, `matches`, `player_registry`), then derived Parquet (`match_state`, `player_form`, training table), then model outputs (`win_probability_by_ball`, `wpa_by_ball`, `win_probability_calibrated`, `model_comparison`, `feature_importance`, `matchup_lookup`), all exposed as Hive external tables in database `cricket`. MapReduce output is plain tab-separated text exposed as `bowler_economy_by_phase`.
@@ -197,7 +197,7 @@ Verified sizes: `deliveries` 11,539,809 rows x 36 columns; `matches` 22,818 x 26
 ### 5.6 Security, validation, testing, error handling
 - **Security:** none implemented. The dashboard has no login and the Hive connection uses no authentication (`auth="NONE"` in `data_access.py`). The API has no authentication either and accepts requests from any origin. Acceptable for a local prototype, not for deployment.
 - **Validation:** extensive data and result validation (Chapter 10).
-- **Error handling:** the dashboard falls back from Hive to TSV snapshots and says so in the sidebar; what-if falls back from the cluster to a smaller offline logistic regression and says so; the Spark job fails loudly on null features (`handleInvalid="error"`).
+- **Error handling:** the dashboard falls back from Hive to TSV snapshots and says so in the sidebar; the API's what-if falls back from the cluster to a smaller offline logistic regression and says so; the Spark job fails loudly on null features (`handleInvalid="error"`).
 
 ### 5.7 Actual outputs produced
 Scored table of 2,565,140 balls over 17,711 chases; WPA for every ball; 33,180 bowler-phase rows; 1,173,395 batter-bowler pairs (292,866 shown in the dashboard); model comparison (3 rows); feature importance (107 rows).
@@ -224,22 +224,22 @@ Statuses: Completed, Partially Completed, Planned, Blocked. A feature is "Comple
 | Opponent-form features | Team head-to-head and form | Built and leakage-checked against brute force | Partially Completed (evaluated, not in production) | Small real gain concentrated early in the chase (`ml/evaluate_opponent_features.py`; measured before the data fix) |
 | Venue par features | Ground history | Built, placebo-tested, gender/level controlled | Partially Completed (evaluated, not in production) | Small gain beyond gender/level: Logistic Regression -0.0032 Log-Loss on the fixed data (`ml/evaluate_context_features.py`); the placebo and GBT venue tests (`ml/evaluate_venue_features.py`) predate the fix |
 | Batter-vs-bowler lookup | Head-to-head records | 1,173,395 pairs with tiers, expected strike rate, z-score | Completed as a lookup; deliberately **not** a model feature | `features/matchup_lookup.py`; most pairs are tiny samples (880,529 pairs under 12 balls) |
-| Dashboard | Make results visible | 12 interactive views, dual Hive and TSV-snapshot fallback | Completed | `AppTest` no exceptions across all 12 views; browser inspection; row counts of every snapshot match Hive |
-| What-if scorer | Score a hypothetical state | Runs in the Spark container; if that fails, a labelled offline logistic regression scores the state | Completed | Offline fallback on held-out seasons: AUC 0.9130, Log-Loss 0.3709; benchmark state 0.333 men's / 0.175 women's international against Spark GBT 0.388 / 0.291 |
+| Dashboard | Make results visible | 5 interactive modules, dual Hive and TSV-snapshot fallback | Completed | `AppTest` renders all 5 modules and runs their simulations; 4 modules inspected in a browser; row counts of every snapshot match Hive |
+| What-if scorer | Score a hypothetical state | API: runs in the Spark container, with a labelled offline fallback. Dashboard: offline model only; its player adjustment and over simulation are hand-set illustrations | Partially Completed (the dashboard does not use the production model) | Offline fallback on held-out seasons: AUC 0.9130, Log-Loss 0.3709; benchmark state 0.333 men's / 0.175 women's international against Spark GBT 0.388 / 0.291 |
 | REST API | Serve results to other programs | `backend/main.py` (FastAPI) | Partially Completed (local prototype; no authentication, no tests) | Each endpoint answered in a local run on 2026-11-28 |
 | LSTM / sequence model | Per synopsis | Not built | Planned | Roadmap item 11 in `CLAUDE.md` |
 | XGBoost / LightGBM, SVM, Decision Tree, Voting ensemble | Per literature gap | Not built | Planned | Roadmap item 10; `CLAUDE.md` s9 |
 | TreeSHAP per-prediction explanation | Per synopsis step 6 | Not built | Planned | Roadmap item 12 |
 | Live match feed | Real-time use | Not in scope of materials | Planned (proposal only) | None |
-| Automated unit-test suite | Regression safety and invariant proofs | 22 automated tests in `tests/test_cricket_pipeline.py` | Completed (local runs only, no CI) | 22 passed on 2026-11-28 with the data present; no test runs Spark |
-| Version control | Traceability | Git with a GitHub remote | Partially Completed | As of 2026-11-28 local `main` is level with `origin/main` at commit `979bba4`; the data fix and document updates made since are not committed; local `*.bak*` and `verify_*.txt` files remain, ignored by Git |
+| Automated unit-test suite | Regression safety and invariant proofs | 25 automated tests in `tests/test_cricket_pipeline.py` | Completed (local runs only, no CI) | 25 passed on 2026-11-28 with the data present; no test runs Spark |
+| Version control | Traceability | Git with a GitHub remote | Partially Completed | As of 2026-11-28 the data fix is committed on branch `fix/rain-matches-etl` (from `c391363`), which also takes in `main` up to `4b8b02d`; it is not yet merged into `main`; local `*.bak*` and `verify_*.txt` files remain, ignored by Git |
 
 ---
 
 ## Chapter 6: How the Project Works
 
 ### 6.1 Step by step
-1. **Start.** Start Docker, then the cluster (`docker compose up -d --build`). The pipeline stages are run in order (README); the dashboard needs only the exported snapshots and the generated summaries, plus Docker for the Spark what-if figures.
+1. **Start.** Start Docker, then the cluster (`docker compose up -d --build`). The pipeline stages are run in order (README); the dashboard needs only the exported snapshots; Docker is needed only for the Spark what-if figures through the API.
 2. **Input.** Cricsheet JSON files: one per match, nested, with innings, overs, deliveries, runs, extras and wickets.
 3. **Process.**
    - Stage 1 uploads files to HDFS and classifies them by format.
@@ -270,8 +270,8 @@ flowchart LR
   I --> J
   J --> K[TSV snapshots]
   K --> L[Streamlit dashboard]
-  H --> M[What-if scorer<br/>docker exec spark-master]
-  M --> L
+  H --> M[API what-if<br/>docker exec spark-master]
+  N[Offline what-if model] --> L
 ```
 
 ### 6.3 Workflow (Mermaid)
@@ -421,7 +421,7 @@ Per-prediction explanations (TreeSHAP) for broadcasters; a first-innings and pre
 
 ## Chapter 10: Testing and Validation
 
-The project employs a dual verification strategy: (1) an automated test suite (`tests/test_cricket_pipeline.py`, 22 tests) run with Python's standard unittest framework on one machine, and (2) distributed reconciliation scripts and independent engine recomputations across the HDFS/Spark/MapReduce pipeline.
+The project employs a dual verification strategy: (1) an automated test suite (`tests/test_cricket_pipeline.py`, 25 tests) run with Python's standard unittest framework on one machine, and (2) distributed reconciliation scripts and independent engine recomputations across the HDFS/Spark/MapReduce pipeline.
 
 ### 10.1 Strategy
 Verify every stage by counts and invariants; recompute important results independently in a different engine; guard against leakage; quantify uncertainty with match-level confidence intervals; test changes against a saved backup.
@@ -441,7 +441,7 @@ Verify every stage by counts and invariants; recompute important results indepen
 | 10 | Placebo control | Shuffled venue data should give no gain | Used in the venue evaluation | `evaluate_venue_features.py` |
 | 11 | Cluster rebuild | Rebuild gives same results | Down and up, stage 3 and scoring re-run clean | `CLAUDE.md` s5 |
 | 12 | Step 6b before/after | Same rows, real gain | Identical 2,565,140 keys and split labels; Log-Loss -0.00533, 95% interval [-0.00729, -0.00336], 9 of 10 seasons better (run before the data fix) | `ml/verify_context_adoption.py` |
-| 13 | Dashboard views | No exceptions | All 12 views and their sub-modes render with no exception or error message, and the simulator submits | `tests/test_cricket_pipeline.py` (Streamlit `AppTest`) |
+| 13 | Dashboard modules | No exceptions | All 5 modules render and their simulations run with no exception; the what-if headline equals the offline model's own figure | `tests/test_cricket_pipeline.py` (Streamlit `AppTest`) |
 | 14 | Snapshot integrity | Exports equal Hive | All 8 snapshot row counts matched Hive exactly | `dashboard/export_snapshots.sh` run |
 | 15 | What-if sensitivity | Context should change the answer | 0.388 (men's intl) vs 0.291 (women's intl) for the same state | Dashboard container path |
 | 16 | Raw files vs MapReduce | Same bowling figures from two independent readings | 33,180 rows, 0 mismatches on runs, balls, wickets and dots, no match left out | `dashboard/generate_analytical_cache.py` |
@@ -451,10 +451,10 @@ Verify every stage by counts and invariants; recompute important results indepen
 - After step 6b the calibrator's evaluation ECE rose from 0.0069 to 0.0108 (Log-Loss still improved); not investigated (it is 0.0100 after the data fix).
 - Reconciling the raw files with the MapReduce output (2026-11-28) showed 158 rain-affected matches (47,100 deliveries) missing from every pipeline output, because innings target overs was typed as an integer. The same work found 5-ball overs counted as 6 and run-outs credited to bowlers. All three were fixed and the pipeline re-run. The held-out Log-Loss gain (0.3727 to 0.3670) comes entirely from the 5-ball fix: 0.6533 to 0.3986 on those 29,440 balls, 0.3656 to 0.3662 on the rest.
 - Early claims that were corrected: calibration must be fitted out of sample; the "era shift" explanation was wrong (the cause was missing gender/level context); some quoted "unseen data" metrics had been computed on all rows.
-- Eight infrastructure bugs were found and fixed (YARN aux-services, NodeManager memory, option ordering, PYTHONPATH, script newline, MSCK ordering, beeline CSV quoting, momentum imputation); a dashboard chart-sorting bug and a misleading economy ranking were also found. The warning added for that ranking is not in the current 12-view dashboard.
+- Eight infrastructure bugs were found and fixed (YARN aux-services, NodeManager memory, option ordering, PYTHONPATH, script newline, MSCK ordering, beeline CSV quoting, momentum imputation); a dashboard chart-sorting bug and a misleading economy ranking were also found. The current five-module dashboard has no bowler ranking.
 
 ### 10.4 Known limitations
-Over-optimism remains for women's matches and men's internationals; phase boundaries for rain-shortened matches are approximate; isotonic output is a step function with only a few hundred distinct levels, so calibrated win probability added has flat stretches of exactly 0; bowler rankings are not adjusted for opposition quality; bowlers appear by id in the economy view. The 158 chases stopped by rain part-way through an over are not used to train or score the win-probability model, because their target was set when play stopped; chases stopped at the end of an over may carry the same kind of target and are still included. The match-state wicket count includes batters who retired hurt. The opponent evaluation, the venue placebo and GBT venue tests and the step 6b calibrator comparison were measured before the data fix and have not been re-run.
+Over-optimism remains for women's matches and men's internationals; phase boundaries for rain-shortened matches are approximate; isotonic output is a step function with only a few hundred distinct levels, so calibrated win probability added has flat stretches of exactly 0; bowler rankings are not adjusted for opposition quality; bowlers appear by id in the economy view. The 158 chases stopped by rain part-way through an over are not used to train or score the win-probability model, because their target was set when play stopped; chases stopped at the end of an over may carry the same kind of target and are still included. The match-state wicket count includes batters who retired hurt. The dashboard's what-if module uses the offline model only, with no gender or level selector, and its player effects are hand-set. The opponent evaluation, the venue placebo and GBT venue tests and the step 6b calibrator comparison were measured before the data fix and have not been re-run.
 
 ### 10.5 Missing tests to do before final submission
 1. Tests of the Spark feature code on a tiny fixture (the local suite only text-checks the leakage window).
@@ -470,7 +470,7 @@ Over-optimism remains for women's matches and men's internationals; phase bounda
 ## Chapter 11: Results and Achievements
 
 ### 11.1 Deliverables
-Working 10-container cluster; ETL, features and models; MapReduce job; 10 Hive tables; 12-view dashboard; synopsis, literature survey and this report.
+Working 10-container cluster; ETL, features and models; MapReduce job; 10 Hive tables; five-module dashboard; synopsis, literature survey and this report.
 
 ### 11.2 Measured outcomes (held-out seasons 2021/22 onward, 1,201,560 rows)
 | Model | AUC | Brier | Log-Loss | ECE | Accuracy |
@@ -524,7 +524,7 @@ Targets: AUC >= 0.82, Brier <= 0.18, Log-Loss <= 0.50. **Met by all three models
 | Resource limits | 10 GB / 6 CPU for the cluster | Driver memory tuned (6 GB) |
 | Incomplete business planning | No market or cost data | Chapter 9 gaps list |
 | Missing validation | No CI, no Spark-code tests, no users, no Hive-path test | Chapter 10.5 |
-| Source control | Changes since commit `979bba4` (the 2026-11-28 data fix and document updates) are not committed | Review, commit and push |
+| Source control | The data fix sits on branch `fix/rain-matches-etl`, not yet merged into `main` | Open a pull request, review, merge |
 | Documents out of date | First charter and published artifact quote earlier Brier/Log-Loss and the discarded "era shift" explanation | Regenerate with current numbers |
 
 ---
@@ -534,7 +534,7 @@ Targets: AUC >= 0.82, Brier <= 0.18, Log-Loss <= 0.50. **Met by all three models
 **Essential before submission**
 | Item | Purpose | Benefit | Priority | Needs |
 |---|---|---|---|---|
-| Commit and push the latest changes | Protect and evidence the work | Traceable history | Highest | A review of the uncommitted changes |
+| Merge the fix branch into `main` | One agreed version of the work | Traceable history | Highest | A pull request and review |
 | Refresh the charter and artifact with current numbers | Remove incorrect claims | Consistency with evidence | High | Re-run document generators |
 | Fill the team responsibility matrix | Show individual contribution | Needed for individual-understanding grading | High | Team input |
 | Record the demo video | Evidence for evaluators | Safe fallback | High | Chapter "Demonstration plan" |
@@ -569,7 +569,7 @@ TreeSHAP per-prediction explanations; LSTM sequence model (needs TensorFlow/PyTo
 
 **Limitations.** Single-node cluster; remaining calibration bias for women's matches and men's internationals; no sequence model, XGBoost or per-prediction explanation; no live feed; no CI, no tests of the Spark code and no user evaluation; packaging not finished.
 
-**Remaining.** Committing the latest changes, charter refresh, Spark-code tests and CI, team evidence, demo recording.
+**Remaining.** Merging the fix branch, charter refresh, Spark-code tests and CI, team evidence, demo recording.
 
 **Potential.** A credible academic prototype. Commercial potential is plausible but unvalidated.
 
@@ -590,10 +590,10 @@ Both diagrams are in Chapter 6 (Mermaid source) and are also drawn as images in 
 |---|---|---|---|---|
 | 0:00-0:30 | Slide or README | State the problem and the headline numbers | - | Problem and scale (22,818 matches, 11.5M deliveries) |
 | 0:30-1:00 | HDFS UI (`localhost:9870`) or `docker ps` | Show 10 containers running and `/data/processed` | Containers up; datasets present | Real cluster |
-| 1:00-2:00 | Dashboard, **Dynamic Win Probability & WPA** | Choose a match; scroll through curve, WPA bars, five biggest swings | Curve moves with wickets and boundaries; swings table names batter and bowler | Ball-by-ball probability and WPA |
-| 2:00-2:45 | **Model Evaluation & Scorecard** | Show the comparison table, the reliability chart, the importance bars | Three models; points near the diagonal; chase pressure dominates | Fair testing, calibration, explanation |
-| 2:45-3:30 | **What-If Win Simulator** | T20, target 180, score 120, wickets 4, balls remaining 36; press Compute Win Probability for men's international, then women's international | About 38.8% then about 29.1% | Model responds to context (needs Docker; about a minute per call) |
-| 3:30-4:15 | **Head-to-Head & Matchups** (V Kohli, T20) and **Bowling Analytics & Economy** (Dot Ball %) | Show the reliability tier; say the rankings are not adjusted for opposition | Duel with its tier; bowlers ranked by id | Player insight, honesty about limits |
+| 1:00-2:00 | Dashboard, **Live Match Centre & Chase Dynamics** | Choose a nation and a match; scroll through curve, WPA bars, five biggest swings | Curve moves with wickets and boundaries; swings table names batter and bowler | Ball-by-ball probability and WPA |
+| 2:00-2:45 | **Model Performance & Evaluation** | Show the comparison table, the reliability chart, the importance bars | Three models; points near the diagonal; chase pressure dominates | Fair testing, calibration, explanation |
+| 2:45-3:30 | **What-If** module, then the API page (`/docs`, `/api/predict`) | Module: T20, target 180, runs 120, wickets 4, overs 14. API: score 120, wickets 4, balls_remaining 36, target 180, gender male then female | Module: 33.3% (offline model, men's). API: about 38.8% then about 29.1% | Model responds to context (the API needs Docker; about a minute per call) |
+| 3:30-4:15 | **Player Arena & 1-on-1 Duel** (V Kohli, T20) | Show the record and reliability tier; say the duel simulation is illustrative | Duel with its tier | Player insight, honesty about limits |
 | 4:15-5:00 | Slide | Limitations and next steps | - | Honest disclosure |
 
 ### Suggested narration (short)
@@ -601,15 +601,16 @@ Both diagrams are in Chapter 6 (Mermaid source) and are also drawn as images in 
 
 ### Checklist before recording
 - [ ] Docker Desktop running; `docker ps` shows 10 containers; HDFS out of safe mode.
-- [ ] `dashboard/data_cache/` contains the 8 pipeline snapshots and the 5 summary files (`python dashboard/generate_analytical_cache.py`).
+- [ ] `dashboard/data_cache/` contains the 8 pipeline snapshots.
+- [ ] API running for the what-if comparison (`python -m uvicorn main:app --app-dir backend`).
 - [ ] Dashboard starts without error (`python -m streamlit run dashboard/app.py`).
-- [ ] What-if tried once beforehand (first call is slow).
+- [ ] API what-if tried once beforehand (first call is slow).
 - [ ] Browser zoom and window size set; notifications off.
 - [ ] A match chosen in advance for the explorer.
 - [ ] The slide with limitations ready.
 
 ### Backup plans
-- **Docker will not start:** show pre-recorded screenshots; the dashboard still works from snapshots, and What-if answers with the offline model and says so (about 33.3% and 17.5% for the demo state, not the Spark figures).
+- **Docker will not start:** show pre-recorded screenshots; the dashboard still works from snapshots, and the API answers with the offline model and says so (about 33.3% and 17.5% for the demo state, not the Spark figures).
 - **What-if hangs:** show a saved screenshot of the two results.
 - **Dashboard fails:** open the Hive tables in `beeline` with a saved query, or show `CLAUDE.md` tables.
 - **Last resort:** the pre-recorded video.
@@ -646,7 +647,7 @@ No LSTM or other models beyond three; opponent/venue features not in production;
 
 ### 25 likely questions and answers
 **Technical**
-1. **What exactly did your team build?** A reproducible 10-container Hadoop/Spark/Hive pipeline that turns Cricsheet JSON into a ball-by-ball chase win probability, with calibration, win-probability-added, model comparison, feature importance and a 12-view dashboard.
+1. **What exactly did your team build?** A reproducible 10-container Hadoop/Spark/Hive pipeline that turns Cricsheet JSON into a ball-by-ball chase win probability, with calibration, win-probability-added, model comparison, feature importance and a five-module dashboard.
 2. **Why split by date?** A random split puts balls from one match on both sides and inflates results. We train before 2021/22 and test from 2021/22.
 3. **What is the label?** Whether the team batting second wins; second-innings balls with a defined target; super overs excluded.
 4. **Which features matter?** Chase pressure dominates (about +0.76 Log-Loss when scrambled for GBT); overs and wickets in hand and player form are modest; momentum is almost nothing.
@@ -659,7 +660,7 @@ No LSTM or other models beyond three; opponent/venue features not in production;
 11. **What did the gender/level discovery change?** Adding two features cut held-out Log-Loss by 0.0046 (interval excludes zero) and cut the women's calibration gap by about 60% for internationals and 70% for club matches. We re-ran this after finding that 5-ball overs had been counted as 6, which had inflated the women's club gap; the finding held.
 12. **Is the cluster really distributed?** It runs 10 containers but with one data node on one laptop, so it demonstrates the architecture, not cluster speed-up or fault tolerance.
 13. **How is the dashboard connected to Hive?** Hive-first with a TSV fallback; on this machine the fallback runs because PyHive cannot be installed, so the Hive path is untested.
-14. **How do you test the system?** Reconciliation counts, an independent recomputation, invariants, backups and before/after comparisons, and dashboard runs. A local suite of 22 tests covers the mapper and reducer, the summary rules, the offline scorer, the scoring fallback and the dashboard views; there is no CI and no test runs Spark.
+14. **How do you test the system?** Reconciliation counts, an independent recomputation, invariants, backups and before/after comparisons, and dashboard runs. A local suite of 25 tests covers the mapper and reducer, the summary rules, the offline scorer, the scoring fallback, the match filters and the dashboard modules; there is no CI and no test runs Spark.
 
 **Business**
 15. **Who is the target user?** Hypothesis: broadcasters, analytics platforms, team analysts and fans. No user research has been done.
@@ -684,17 +685,17 @@ No LSTM or other models beyond three; opponent/venue features not in production;
 
 | Area | Status |
 |---|---|
-| **Completed** | Cluster, ingest, ETL, MapReduce (verified), Hive (10 tables), features, model, calibration, WPA, comparison, importance, context features, matchup lookup, dashboard (12 views), local test suite (22 tests), documentation (`CLAUDE.md`, README) |
-| **Partially completed** | Opponent and venue features (tested, not adopted); model comparison (3 models); explanation (global only); REST API (local prototype); version control (latest changes uncommitted) |
+| **Completed** | Cluster, ingest, ETL, MapReduce (verified), Hive (10 tables), features, model, calibration, WPA, comparison, importance, context features, matchup lookup, dashboard (5 modules), local test suite (25 tests), documentation (`CLAUDE.md`, README) |
+| **Partially completed** | Opponent and venue features (tested, not adopted); model comparison (3 models); explanation (global only); REST API (local prototype); version control (fix branch not yet merged) |
 | **Missing deliverables** | Demo video, team responsibility matrix with names, current charter/artifact numbers |
 | **Unverified claims** | Dashboard Hive path; literature-survey details for rows 6, 7, 8, 10 (the survey itself says to check them); any commercial claim; individual contributions |
-| **Technical risks** | Latest changes uncommitted; single-machine dependency; old container images; calibrator ECE regression after 6b; remaining calibration bias |
+| **Technical risks** | Fix branch not yet merged; single-machine dependency; old container images; calibrator ECE regression after 6b; remaining calibration bias |
 | **Business gaps** | No market research, competitor scan, pricing, cost data or data-licence check |
 | **Testing gaps** | No Spark-code tests, CI, performance record, usability test, security test, fresh-clone reproduction |
-| **Demo readiness** | Ready for the dashboard and what-if (Docker required for the Spark figures; otherwise the offline model answers); not yet recorded; limitations slide not yet made |
+| **Demo readiness** | Ready for the dashboard; the Spark what-if figures need Docker and the API, otherwise the offline model answers; not yet recorded; limitations slide not yet made |
 
 ### Five most important next actions (impact and urgency)
-1. **Commit and push the latest changes.** Review them first. Highest risk, lowest effort.
+1. **Merge the fix branch.** Open a pull request, review it, merge. Highest risk, lowest effort.
 2. **Refresh the charter and artifact** with current numbers and the corrected explanation.
 3. **Fill the team matrix and record who did what.** Needed for individual-understanding and continuity grading.
 4. **Record the demo video** from the script above and keep screenshots as backup.
@@ -718,7 +719,7 @@ No LSTM or other models beyond three; opponent/venue features not in production;
 
 # References and supporting evidence
 
-**Project evidence (repository cricket-analytics-scaffold).** `CLAUDE.md` (verified state, progress, bugs, roadmap), `README.md` (run instructions), `docker-compose.yml`, `hadoop.env`, folders `etl/`, `features/`, `ml/`, `mapreduce/`, `hive/`, `dashboard/`, `hdfs_scripts/`; verification scripts `mapreduce/verify_with_spark.py` and `ml/verify_context_adoption.py`; `git log` (commits `693361f`, `1ba3683`, `979bba4`).
+**Project evidence (repository cricket-analytics-scaffold).** `CLAUDE.md` (verified state, progress, bugs, roadmap), `README.md` (run instructions), `docker-compose.yml`, `hadoop.env`, folders `etl/`, `features/`, `ml/`, `mapreduce/`, `hive/`, `dashboard/`, `hdfs_scripts/`; verification scripts `mapreduce/verify_with_spark.py` and `ml/verify_context_adoption.py`; `git log` (commits `693361f`, `1ba3683`, `979bba4`, `c391363`, `4b8b02d`).
 
 **Project documents supplied.** `synopsis.pdf` and `Literature-Survey.pdf` (the project's own synopsis and survey); `docs/literature_review.pdf`.
 

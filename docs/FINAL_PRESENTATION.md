@@ -47,7 +47,7 @@
 - **Objective 5:** Construct 10 external Hive tables in database `cricket`. *(Status: VERIFIED)*
 - **Objective 6–7:** Analyze phase performance, venue par rates, and toss impact. *(Status: VERIFIED)*
 - **Objective 8:** Train and evaluate Spark MLlib models (GBT, LR, RF) on 1.2M held-out deliveries. *(Status: VERIFIED)*
-- **Objective 9–11:** Deliver 12-page interactive dashboard with real-time What-If chase simulator. *(Status: VERIFIED)*
+- **Objective 9–11:** Deliver 5-module interactive dashboard with a What-If chase simulator. *(Status: VERIFIED)*
 
 ---
 
@@ -68,7 +68,7 @@
 - **Batch Processing:** Hadoop Streaming MapReduce (Python mapper & reducer)
 - **Data Warehousing:** Apache Hive 2.3.2 (Database `cricket`, 10 external tables)
 - **Distributed In-Memory Compute:** Apache Spark 3.1.1 / PySpark (ETL, window features, MLlib)
-- **Visualization:** Streamlit 1.63 + Altair (12 interactive views with live Hive & TSV cache support)
+- **Visualization:** Streamlit 1.63 + Altair (5 interactive modules with live Hive & TSV cache support)
 
 ---
 
@@ -156,20 +156,15 @@
 ---
 
 ## Slide 14: Interactive Dashboard & Demo Script
-- **12 Interactive Views:**
-  1. Overview & Architecture
-  2. Match Explorer
-  3. Dynamic Win Probability & WPA Turning Points
-  4. Batting Analytics
-  5. Bowling Analytics & MapReduce Economy
-  6. Match Phase Analysis
-  7. Player Analytics Deep-Dive
-  8. Head-to-Head & Matchups (with Reliability Tiers)
-  9. Venue & Toss Analytics (Association vs Causation)
-  10. Big Data Pipeline Monitoring
-  11. Model Evaluation & Reliability Curves
-  12. Real-Time What-If Win Simulator (Runs on Docker/Spark, with a labelled offline fallback model)
-- **What-If Benchmark (Spark GBT):** T20, chasing 180, at 120/4 with 36 balls left: **38.8%** men's international, **29.1%** women's international.
+- **5 Interactive Modules:**
+  1. Live Match Centre & Chase Dynamics (ICC Top 10 nations; win probability and WPA turning points)
+  2. Player Arena & 1-on-1 Duel (records with reliability tiers; illustrative six-ball duel)
+  3. What-If Match & Over Simulator (offline model; hand-set player effects, labelled as illustrations)
+  4. Big Data Engine & Pipeline (recorded verification results)
+  5. Model Performance & Evaluation (comparison, reliability curve, feature importance)
+- **What-If, same chase state** (T20, 120/4 chasing 180 with 36 balls left):
+  - Dashboard (offline model, men's international): **33.3%**.
+  - Production Spark GBT through the API (`/api/predict`): **38.8%** men's international, **29.1%** women's international.
 
 ---
 

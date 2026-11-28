@@ -4,7 +4,7 @@
 [![Spark MLlib](https://img.shields.io/badge/Machine%20Learning-Spark%20MLlib%20(GBT%2C%20LR%2C%20RF)-orange.svg)](#machine-learning-pipeline)
 [![Course](https://img.shields.io/badge/Course-CSE%203712%20Big%20Data%20Analytics-green.svg)](#course-outcomes--rubric-alignment)
 
-An enterprise-grade, academically defensible Big Data Analytics system built over the complete [Cricsheet](https://cricsheet.org) ball-by-ball cricket dataset (**22,818 matches**, **11,539,809 deliveries**, 3.8 GB JSON). The system dynamically estimates, **after every delivery of a run chase**, the calibrated probability of the chasing team winning, quantifies delivery leverage via **Win Probability Added (WPA)**, calculates phase-wise bowler economy using **Hadoop Streaming MapReduce**, provides **SQL warehousing via Apache Hive**, and serves insights through an **interactive 12-view analytics dashboard**.
+An enterprise-grade, academically defensible Big Data Analytics system built over the complete [Cricsheet](https://cricsheet.org) ball-by-ball cricket dataset (**22,818 matches**, **11,539,809 deliveries**, 3.8 GB JSON). The system dynamically estimates, **after every delivery of a run chase**, the calibrated probability of the chasing team winning, quantifies delivery leverage via **Win Probability Added (WPA)**, calculates phase-wise bowler economy using **Hadoop Streaming MapReduce**, provides **SQL warehousing via Apache Hive**, and serves insights through an **interactive five-module analytics dashboard**.
 
 ---
 
@@ -21,7 +21,7 @@ An enterprise-grade, academically defensible Big Data Analytics system built ove
    - [Stage 5: Feature Engineering & Leakage Guards](#stage-5-feature-engineering--leakage-guards)
    - [Stage 6: Machine Learning Benchmark (Spark MLlib)](#stage-6-machine-learning-benchmark-spark-mllib)
    - [Stage 7: Calibration & Win Probability Added (WPA)](#stage-7-calibration--win-probability-added-wpa)
-6. [Interactive Analytics Dashboard (12 Views)](#interactive-analytics-dashboard-12-views)
+6. [Interactive Analytics Dashboard (5 Modules)](#interactive-analytics-dashboard-5-modules)
 7. [Automated Testing & Validation](#automated-testing--validation)
 8. [Setup, Prerequisites & Execution Guide](#setup-prerequisites--execution-guide)
 9. [Honest Limitations](#honest-limitations)
@@ -34,14 +34,14 @@ An enterprise-grade, academically defensible Big Data Analytics system built ove
 This project is submitted for the **CSE 3712: Big Data Analytics** A3 End-Term Evaluation.
 
 ### Course Outcomes (CO)
-- **CO1 (Data acquisition from heterogeneous sources & visualization):** Ingested 22,818 nested JSON match files into HDFS; visualized findings through 12 interactive dashboard views.
+- **CO1 (Data acquisition from heterogeneous sources & visualization):** Ingested 22,818 nested JSON match files into HDFS; visualized findings through 5 interactive dashboard modules.
 - **CO2 (Data processing, cleaning & statistical analysis of large datasets):** Processed 11.5M deliveries with PySpark ETL and Hadoop MapReduce; handled schema normalization, imputation, and phase aggregation.
 - **CO3 (Industry-oriented analytics projects & practical problem solving):** Deployed a distributed machine learning pipeline with Spark MLlib, probability calibration, WPA turning-point analysis, and decision-support simulation.
 
 ### Evaluation Criteria (A3 Rubric)
 | Criterion | Required Evidence | Project Implementation | Status |
 |---|---|---|---|
-| **C9: Final Project** | Fully functional application | 12-page Streamlit application with live scoring, dual data access, and verified cache | **COMPLETED** |
+| **C9: Final Project** | Fully functional application | 5-module Streamlit application with dual data access and verified cache; a REST API with Spark scoring | **COMPLETED** |
 | **C10: Technical Depth** | HDFS, MapReduce, Hive, PySpark, MLlib | Operational 7-stage distributed pipeline spanning the entire Hadoop/Spark ecosystem | **COMPLETED** |
 | **C11: Innovation** | Research gaps & practical application | Real-time in-match probabilities, leakage-free rolling form, context bias discovery | **COMPLETED** |
 | **C12: Presentation** | PPT slides & live demonstration | 15-slide PowerPoint deck (`.pptx`), markdown slides, and 5-minute demo script | **COMPLETED** |
@@ -163,26 +163,19 @@ Evaluated on **1,201,560 identical held-out deliveries**:
 
 ---
 
-## Interactive Analytics Dashboard (12 Views)
+## Interactive Analytics Dashboard (5 Modules)
 
 Launch the dashboard:
 ```bash
 ./venv/Scripts/python.exe -m streamlit run dashboard/app.py --server.port 8501
 ```
 
-### Supported Views:
-1. **Overview & Architecture:** Pipeline status, KPIs, research gap summary, and cluster topology.
-2. **Match Explorer:** Innings scorecard, run progression, and match outcomes.
-3. **Dynamic Win Probability & WPA:** Delivery-by-delivery win probability curve, WPA swing bars, and top 5 match turning points.
-4. **Batting Analytics:** Leaderboards, Strike Rate vs Average scatter plots, and boundary metrics.
-5. **Bowling Analytics & Economy:** MapReduce phase economy rankings, dot-ball %, and bowling averages.
-6. **Match Phase Analysis:** Comparative breakdown of Powerplay, Middle, and Death overs across T20 and ODI formats.
-7. **Player Analytics Deep-Dive:** Comprehensive profile and leakage-free form analysis for any player.
-8. **Head-to-Head & Matchups:** batter vs bowler records with at least 12 balls (of 1.17M computed), with sample-size reliability tiers.
-9. **Venue & Toss Analytics:** Venue par rates, chase success rates, and empirical toss association vs causation analysis.
-10. **Big Data Pipeline Monitoring:** Row counts and statuses recorded from verification runs (not live monitoring).
-11. **Model Evaluation & Scorecard:** 3-model benchmark table, 10-decile reliability curves, and permutation feature importance.
-12. **What-If Win Simulator:** Interactive chase simulator with dynamic context switches (Men's/Women's, International/Club).
+### Modules:
+1. **Live Match Centre & Chase Dynamics:** Matches between ICC Top 10 nations (T20, ODI): win probability curve, WPA swing bars, and top 5 deliveries.
+2. **Player Arena & 1-on-1 Duel:** Batter vs bowler records with at least 12 balls (of 1.17M computed), reliability tiers, and an illustrative six-ball duel.
+3. **What-If Match & Over Simulator:** Win chance for a chase state from the offline model (men's international), with a hand-set, clearly labelled player adjustment and over simulation. The production Spark model is reached through the API (`/api/predict`), which also takes gender and competition level.
+4. **Big Data Engine & Pipeline:** Architecture, headline counts, and row counts and statuses recorded from verification runs (not live monitoring).
+5. **Model Performance & Evaluation:** 3-model benchmark table, reliability curve, and permutation feature importance.
 
 ---
 
@@ -192,7 +185,7 @@ Launch the dashboard:
 ./venv/Scripts/python.exe -m unittest tests.test_cricket_pipeline -v
 ```
 
-22 tests. Those that need the raw match files or `dashboard/data_cache/` are skipped, with the reason, when the data is absent. None of them needs the Docker cluster, and none runs Spark.
+25 tests. Those that need the raw match files or `dashboard/data_cache/` are skipped, with the reason, when the data is absent. None of them needs the Docker cluster, and none runs Spark.
 
 | Group | What is checked |
 |---|---|
@@ -202,7 +195,7 @@ Launch the dashboard:
 | Scoring fallback | A Spark answer is used when there is one; every fallback carries a reason (cluster mocked) |
 | Leakage guard | A text check that the player-form window ends at row -1 |
 | Data | Raw files parse; snapshot row counts and MapReduce totals match the last pipeline run; summaries cover 19,703 matches; WPA sums to last minus first probability for one match |
-| Dashboard | All 12 views and their sub-modes render without errors; the simulator submits and shows the fallback warning |
+| Dashboard | All 5 modules render and their simulations run; the what-if headline is the offline model's own figure and says so; match filters apply |
 
 ---
 
@@ -238,7 +231,7 @@ Launch the dashboard:
 4. **Residual Calibration Bias:** In the 45-85% band the raw model is still over-optimistic by about 6 points for women's internationals, 3 for men's internationals and 2 for women's club matches; the cause has not been established.
 5. **Rain-stopped chases are not modelled:** 158 chases ended part-way through an over by rain are in the deliveries, MapReduce and matchup outputs, but have no win-probability curve, because their target was only set when play stopped. Chases stopped at the end of an over may carry the same kind of target and are still included.
 6. **Older feature evaluations:** the gender/level comparison was re-run after the November 2026 data fix and holds (GBT log-loss change -0.0046, 95% interval -0.0066 to -0.0025). The opponent experiment and the venue placebo and GBT venue tests predate the fix.
-7. **Offline what-if fallback:** a smaller logistic regression, not the Spark model. On held-out seasons: AUC 0.9130, Log-Loss 0.3709; it differs from the Spark GBT by 5.5 points on average and by more than 17.7 points on 5% of balls.
+7. **Offline what-if model:** the dashboard's what-if module (and the API when the cluster is unavailable) uses a smaller logistic regression, not the Spark model; its player effects are hand-set. On held-out seasons: AUC 0.9130, Log-Loss 0.3709; it differs from the Spark GBT by 5.5 points on average and by more than 17.7 points on 5% of balls.
 
 ---
 

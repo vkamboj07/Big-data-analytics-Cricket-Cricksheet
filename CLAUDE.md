@@ -26,9 +26,9 @@ on Windows needs winutils shims and is painful.
 | `hive/` | `01..05_*.hql`, `run_all.sh` (database `cricket`) |
 | `features/` | `match_state_features.py`, `player_form_features.py`, `build_training_table.py` |
 | `ml/` | `train_win_probability.py`, `score_all_matches.py`, `predict_live_state.py` |
-| `dashboard/` | `app.py` (12 views), `data_access.py`, `export_snapshots.sh`, `generate_analytical_cache.py` (summaries + MapReduce reconciliation), `offline_scorer.py` + `train_offline_model.py` (what-if fallback), `data_cache/` (gitignored TSV snapshots) |
+| `dashboard/` | `app.py` (5 modules), `data_access.py`, `export_snapshots.sh`, `generate_analytical_cache.py` (summaries + MapReduce reconciliation), `offline_scorer.py` + `train_offline_model.py` (dashboard what-if and API fallback), `data_cache/` (gitignored TSV snapshots) |
 | `backend/` | `main.py`: FastAPI service over the same data functions; no authentication; the dashboard does not use it |
-| `tests/` | `test_cricket_pipeline.py`: 22 local tests; none runs Spark |
+| `tests/` | `test_cricket_pipeline.py`: 25 local tests; none runs Spark |
 | `notebooks/` | `Cricket_Win_Probability_Pipeline.ipynb`: pandas/scikit-learn walk-through on a random sample (default 2,500 matches; `SAMPLE_MATCHES=None` for all). Runs the real mapper/reducer and checks them against pandas; leakage checks on momentum and form; cache in `notebooks/cache/` (gitignored) |
 | `docker/` | Custom Dockerfiles: nodemanager (python3), spark-master and spark-worker (numpy) |
 | `docker-compose.yml`, `hadoop.env` | Cluster definition and Hadoop/YARN config |
@@ -278,10 +278,18 @@ test (does the earlier record predict later meetings beyond the expectation?), w
 - Docker/WSL2 working (needed Virtual Machine Platform enabled; firmware was fine). `~/.wslconfig`: 10 GB / 6 CPU / 4 GB swap.
 - All 7 pipeline stages run end to end, every hop verified by row counts.
 - Cluster is reproducible: `docker compose down` then `up -d --build` re-verified (stage 3 and model scoring rerun clean).
-- Dashboard (step 9; five views when first built, 12 since commit `979bba4`): bowler economy by phase (economy or dot-ball %), match explorer (win-probability curve, WPA per ball,
+- Dashboard (step 9; five views when first built, 12 in commit `979bba4`, now the 5 modules described in the next bullet): bowler economy by phase (economy or dot-ball %), match explorer (win-probability curve, WPA per ball,
   five biggest swings), batter vs bowler (matchup lookup), model scorecard (comparison, reliability chart, permutation importance), what-if scorer.
   The what-if view scores via `docker exec spark-master` (host has Java 26, which Spark cannot run on); if that fails, the offline logistic regression scores the state and the page says why.
 - README corrected to match what actually works.
+- **Five-module dashboard** (Samaira's redesign, merged into `fix/rain-matches-etl` on 2026-11-28): live match centre
+  (ICC Top 10 nations), player arena and duel, what-if and over simulator, engine and pipeline, model performance. Fixed
+  during the merge: an unmeasured MapReduce-vs-Spark runtime benchmark ("8.4x speedup") was removed; the what-if
+  headline is the offline model's own figure and is labelled as such (hand-set player factors are shown separately as an
+  illustration, as are the duel and over simulations); the team and format filters now work from the plain snapshots (the
+  `cricket_top10.db` / `top10_matches.tsv` files the code looks for are not in the repo and nothing here creates them).
+  The dashboard no longer shows bowler economy, batting, venue/toss or phase views, has no gender or level selector, and
+  does not call Spark; the API (`/api/predict`) does. Do not quote a runtime comparison: none has been measured.
 - **Win Probability Added** (`ml/compute_wpa.py`, `hive/06_create_wpa_table.hql`): per-delivery P_t - P_{t-1} from the chasing
   team's view. Verified: row count equals the scored table, one null per chase, zero duplicate ball keys, per-chase WPA
   sums equal last-minus-first probability exactly. Run it after stage 6, and create the Hive table after the job.
@@ -334,7 +342,7 @@ test (does the earlier record predict later meetings beyond the expectation?), w
   at in a browser. Only the CSV path was exercised: PyHive is not installed on this host, so the Hive-side SQL added to
   `data_access.py` is written but untested. Findings: (a) the economy ranking is dominated by strong-side bowlers against weak
   associate sides (e.g. T20 powerplay economy 3.6 with 68% dots; checked against raw deliveries, real data, not a pipeline
-  bug) so that view carried a warning (the current 12-view dashboard does not have it); (b) Altair `sort="x"` on a layered chart did not order the bars, so the order is now explicit.
+  bug) so that view carried a warning (the current dashboard has no bowler ranking); (b) Altair `sort="x"` on a layered chart did not order the bars, so the order is now explicit.
   The calibrated probability is shown only as an aggregate reliability chart, not per match (would need another ~100 MB snapshot).
 - **Full project report** (`docs/PROJECT_REPORT.md`; a Word copy and a viva cheat sheet exist locally in `docs/` but are gitignored): evidence-based 14-chapter report, status table, testing report, demo script, slide outline, 25 viva Q&A, readiness assessment and the list of information still needed from the team. Numbers in it are the post-6b ones.
 - Documents produced (outside the repo): synopsis, literature survey table, project charter (docx + published artifact).
@@ -376,7 +384,7 @@ Status key: cheap = hours, medium = a day or two, risky = needs new software or 
 | 6b | ~~Add `is_female`, `is_international` to the model~~ **DONE** | done | Done and verified (progress list, step 6b): Log-Loss -0.0053 with a match-level interval excluding zero; women's calibration gap cut ~60% but not removed. Open: men's international gap unchanged; opponent/venue features still not adopted. |
 | 7 | ~~Batter-bowler matchup lookup~~ **DONE** | done | `matchup_lookup` table with reliability tiers; see section 4. Open: an out-of-sample test of whether earlier head-to-head predicts later meetings Dashboard view done. Still NOT a model feature. |
 | 8 | ~~Dot-ball % in the MapReduce job~~ **DONE** | done | `dot_balls`, `dot_ball_pct` appended to the output and the Hive table; verified (section 4). Shown in the dashboard's economy view. |
-| 9 | ~~Dashboard extension~~ **DONE** | done | 12 views. Open: Hive-path SQL untested; no player-name lookup for the economy view (bowler_id only); no gender/level filter. |
+| 9 | ~~Dashboard extension~~ **DONE** | done | 5 modules. Open: Hive-path SQL untested; no gender/level selector or production-model scoring in the what-if module; the economy ranking is no longer shown. |
 | 10 | XGBoost / LightGBM | risky | Not in MLlib. Needs xgboost4j-spark or SynapseML on Spark 3.1.1 (JAR compatibility risk). |
 | 11 | LSTM | risky | Not in MLlib; needs TensorFlow/PyTorch, per-match sequence data, CPU-only. Treat as optional. |
 | 12 | TreeSHAP | risky | Depends on #10. Global feature importance (#4) is delivered; only the per-prediction explanation is still absent. |
@@ -386,9 +394,9 @@ stretch goals, not requirements. (GBT is the model of record for pipeline contin
 
 ### Housekeeping and open decisions
 
-- **Git (as of 2026-11-28):** a GitHub remote (`origin`) exists and local `main` matched `origin/main` at `979bba4`.
-  The data fix and document updates made since are uncommitted. Local `*.bak*` and `verify_*.txt` files remain; Git
-  ignores them.
+- **Git (as of 2026-11-28):** the data fix is committed on branch `fix/rain-matches-etl` (from `c391363`), which also
+  takes in `origin/main` up to `4b8b02d`; it is not yet merged into `main`. Local `*.bak*` and `verify_*.txt` files remain;
+  Git ignores them.
 - Delta Lake (listed in an earlier plan) adds little here: the data is immutable after load. Recommend dropping it.
 - The synopsis does not mention the dashboard, but it is built and working; decide whether to describe it.
 - Team matrix names are still "to be assigned".

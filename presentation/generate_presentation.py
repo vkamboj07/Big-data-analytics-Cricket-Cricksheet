@@ -201,7 +201,7 @@ def create_deck():
         ("Obj 5: Hive & Spark SQL Warehousing", "Construct 10 external Hive tables in database 'cricket' supporting ad-hoc queries and analytical partitioning.", "DONE & VERIFIED"),
         ("Obj 6-7: Phase & Pattern Analytics", "Analyze batting/bowling performance across phases, venue par baselines, and empirical toss outcome impacts.", "DONE & VERIFIED"),
         ("Obj 8: Spark MLlib Win Probability", "Train GBT, Logistic Regression, and Random Forest models on 1.36M training deliveries; evaluate on 1.2M held-out rows.", "DONE & VERIFIED"),
-        ("Obj 9-11: Technology Benchmarking & Dashboard", "Compare MapReduce vs Spark compute paradigms; deliver 12-page interactive dashboard with real-time What-If simulator.", "DONE & VERIFIED"),
+        ("Obj 9-11: Technology Benchmarking & Dashboard", "Compare MapReduce vs Spark compute paradigms; deliver 5-module interactive dashboard with a What-If simulator.", "DONE & VERIFIED"),
     ]
 
     for title, desc, status in objectives:
@@ -261,7 +261,7 @@ def create_deck():
         ("Batch Compute Layer (Hadoop MapReduce):", "Executes phase-wise bowler economy calculations via Python streaming mapper and reducer with composite keys (`bowler_id \t match_type \t phase`)."),
         ("Data Warehousing Layer (Apache Hive):", "Schema-on-read external tables in database `cricket` backed by PostgreSQL metastore, enabling analytical SQL queries."),
         ("In-Memory Analytics & ML (Apache Spark 3.1.1):", "Executes ETL flattening, complex rolling window feature engineering, model training (GBT, LR, RF), calibration, and scoring."),
-        ("Application & Visualization (Streamlit / Altair):", "Interactive 12-page analytics dashboard supporting dual query pathways (live Hive Thrift vs local TSV cache) and live simulation.")
+        ("Application & Visualization (Streamlit / Altair):", "Interactive 5-module analytics dashboard supporting dual query pathways (live Hive Thrift vs local TSV cache) and what-if simulation.")
     ]
     for lbl, val in arch_points:
         p = tf6.add_paragraph()
@@ -506,12 +506,12 @@ def create_deck():
     tf14 = tb14.text_frame
 
     demo_steps = [
-        ("1. Architecture & Pipeline Telemetry:", "Demonstrates the live HDFS storage state, 11,539,809 deliveries, 33,180 MapReduce rows, and verified data health."),
-        ("2. Dynamic Match Chase Explorer:", "Visualizes ball-by-ball win probability curve, WPA delivery swings, and the top 5 match turning points for any chase."),
-        ("3. MapReduce Bowler Economy View:", "Ranks bowlers by economy and dot-ball percentage across Powerplay, Middle, and Death phases."),
-        ("4. Batter vs Bowler Matchup Lookup:", "Evaluates 1.17M head-to-head records with sample-size reliability tiers and expected strike-rate z-scores."),
-        ("5. Model Evaluation Scorecard:", "Displays the 3-model benchmark table, 10-decile calibration curves, and permutation feature importance."),
-        ("6. What-If Chase Simulation Engine:", "T20, 120/4 chasing 180 with 36 balls left: Spark GBT gives 38.8% (men's international) and 29.1% (women's international); a labelled offline model is the fallback.")
+        ("1. Live Match Centre:", "Win probability curve, WPA swings and top 5 deliveries for matches between ICC Top 10 nations (T20, ODI)."),
+        ("2. Player Arena & Duel:", "Batter vs bowler records with reliability tiers and expected strike rate; an illustrative six-ball duel."),
+        ("3. What-If & Over Simulator:", "Offline model: 33.3% for 120/4 chasing 180 with 36 balls left. Player effects are hand-set illustrations."),
+        ("4. Engine & Pipeline:", "Architecture, 11,539,809 deliveries, 33,180 MapReduce rows and recorded verification results (not live monitoring)."),
+        ("5. Model Performance:", "3-model benchmark table, reliability curve and permutation feature importance."),
+        ("Production model (API):", "Same state through /api/predict: Spark GBT gives 38.8% (men's international) and 29.1% (women's international).")
     ]
     for stp, dsc in demo_steps:
         p = tf14.add_paragraph()

@@ -309,6 +309,16 @@ class TestCachedData(unittest.TestCase):
         self.assertTrue((bowling["wickets"] <= bowling["legal_balls"]).all())
         self.assertFalse(da.batting_summary(None)["batter"].duplicated().any())
 
+    def test_match_filters_apply_without_the_top10_files(self):
+        self.require(("matches", "win_probability_by_ball"))
+        teams = ["India", "Australia", "England"]
+        found = da.available_matches(da.CsvSnapshotConnector(), limit=50, team_filter="India",
+                                     format_filter="ODI", teams=teams)
+        self.assertGreater(len(found), 0)
+        self.assertTrue(((found["team1"] == "India") | (found["team2"] == "India")).all())
+        self.assertTrue((found["match_type"] == "ODI").all())
+        self.assertTrue((found["team1"].isin(teams) & found["team2"].isin(teams)).all())
+
     def test_wpa_telescopes(self):
         self.require(("matches", "win_probability_by_ball", "wpa_by_ball"))
         conn = da.CsvSnapshotConnector()
@@ -321,33 +331,51 @@ class TestCachedData(unittest.TestCase):
 
 
 class TestDashboard(unittest.TestCase):
-    def test_every_view_renders_and_the_simulator_scores(self):
-        absent = missing(PIPELINE_SNAPSHOTS + LOCAL_SUMMARIES)
+    # The app also shows these match verdicts in error boxes; anything else there is a fault.
+    VERDICTS = ("Tactical Verdict", "Situation Diagnosis", "\u26a1 **")
+
+    def setUp(self):
+        absent = missing(PIPELINE_SNAPSHOTS)
         if absent:
             self.skipTest(f"not in data_cache: {', '.join(absent)}")
         from streamlit.testing.v1 import AppTest
 
-        app = AppTest.from_file(str(DASHBOARD / "app.py"), default_timeout=180).run()
-        views = app.sidebar.radio[0].options
-        self.assertEqual(len(views), 12)
+        self.app = AppTest.from_file(str(DASHBOARD / "app.py"), default_timeout=180).run()
 
-        def check(view):
-            self.assertEqual([e.value for e in app.exception], [], f"exception in {view}")
-            self.assertEqual([e.value for e in app.error], [], f"error shown in {view}")
+    def check(self, where):
+        self.assertEqual([e.value for e in self.app.exception], [], f"exception in {where}")
+        faults = [e.value for e in self.app.error if not e.value.startswith(self.VERDICTS)]
+        self.assertEqual(faults, [], f"error shown in {where}")
 
-        for view in views:
-            app.sidebar.radio[0].set_value(view).run()
-            check(view)
-            # second modes of the two views that have one
-            for radio in app.main.radio:
-                radio.set_value(radio.options[-1]).run()
-                check(f"{view} / {radio.options[-1]}")
+    def open_module(self, number):
+        modules = self.app.sidebar.radio[0].options
+        self.app.sidebar.radio[0].set_value(modules[number - 1]).run()
+        self.check(modules[number - 1])
 
-        # The last view is the simulator: submit it with the cluster unavailable.
-        with mock.patch("subprocess.run", side_effect=FileNotFoundError("docker")):
-            app.main.button[0].click().run()
-        check("simulator submit")
-        self.assertTrue(any("offline model" in w.value for w in app.warning))
+    def test_every_module_renders_and_the_simulations_run(self):
+        modules = self.app.sidebar.radio[0].options
+        self.assertEqual(len(modules), 5)
+        for number, module in enumerate(modules, start=1):
+            self.open_module(number)
+            for index in range(len(self.app.main.button)):
+                self.app.main.button[index].click().run()
+                self.check(f"{module} / button {index}")
+
+    def test_what_if_shows_the_model_figure_and_labels_it(self):
+        self.open_module(3)
+        self.assertTrue(any("offline model" in w.value for w in self.app.warning))
+        # The headline is the model alone; the hand-set player factors are shown apart from it.
+        expected = offline_scorer.score_state_offline(130, 3, 30, 175, "T20", overs_cap=20)
+        headline = self.app.metric[0]
+        self.assertEqual(headline.label, "Batting (offline model)")
+        self.assertEqual(headline.value, f"{expected * 100:.1f}%")
+        self.assertTrue(any("not a model output" in c.value for c in self.app.caption))
+
+    def test_what_if_over_simulation_near_the_end_of_an_innings(self):
+        self.open_module(3)
+        self.app.main.slider[1].set_value(18.9).run()
+        self.app.main.button[0].click().run()
+        self.check("over simulation from 18.9 overs")
 
 
 if __name__ == "__main__":

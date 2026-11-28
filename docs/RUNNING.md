@@ -172,14 +172,15 @@ it fails the dashboard falls back to the TSV snapshots written by
 `export_snapshots.sh` and says so in the sidebar. Run the export first so the
 fallback has something to serve.
 
-The dashboard has 12 views: overview, match explorer, win probability and win-probability-added (the
-curve, the per-ball swings and the five biggest), batting, bowling and phase economy (rank by economy
-or dot-ball %), match phases, player deep-dive, head-to-head matchups (the `matchup_lookup` table, with
-reliability tiers), venue and toss, pipeline monitoring (recorded results, not a live monitor), model
-scorecard (model comparison, reliability chart, permutation importance) and the what-if simulator. If
-the cluster cannot score a what-if state, a smaller offline logistic regression does and the page says
-so. The snapshot export is cut down to what is displayed: pairs under 12 balls are not exported, and
-the reliability table is aggregated in Hive before export.
+The dashboard has five modules: live match centre (matches between ICC Top 10 nations, win-probability
+curve, per-ball swings and the five biggest), player arena and duel (the `matchup_lookup` table, with
+reliability tiers), what-if and over simulator, Big Data engine and pipeline (recorded results, not a
+live monitor) and model performance (model comparison, reliability chart, permutation importance). The
+what-if module uses the smaller offline logistic regression and says so; its player effects are hand-set
+illustrations. To score a state with the production model, start the API
+(`python -m uvicorn main:app --app-dir backend`) and use `/api/predict`, which falls back to the offline
+model, and says so, if the cluster cannot answer. The snapshot export is cut down to what is displayed:
+pairs under 12 balls are not exported, and the reliability table is aggregated in Hive before export.
 
 ### HDFS layout
 
