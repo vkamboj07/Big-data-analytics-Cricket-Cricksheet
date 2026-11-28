@@ -161,6 +161,9 @@ docker exec spark-master $SUBMIT /workspace/ml/evaluate_context_features.py
 # 7. dashboard
 pip install -r dashboard/requirements-dashboard.txt
 bash dashboard/export_snapshots.sh   # when PyHive will not build (see below)
+python dashboard/generate_analytical_cache.py   # batting, bowling, phase and venue summaries; reconciles with MapReduce
+python dashboard/train_offline_model.py         # what-if fallback model, from the exported scores
+python -m unittest tests.test_cricket_pipeline
 streamlit run dashboard/app.py
 ```
 
@@ -169,12 +172,14 @@ it fails the dashboard falls back to the TSV snapshots written by
 `export_snapshots.sh` and says so in the sidebar. Run the export first so the
 fallback has something to serve.
 
-The dashboard has five views: bowler economy by phase (rank by economy or dot-ball %), match explorer
-(win-probability curve, win-probability-added per ball and the five biggest swings), batter vs bowler
-(the `matchup_lookup` table, with reliability tiers), model scorecard (model comparison, reliability
-chart of raw vs calibrated probabilities, permutation importance) and the what-if scorer. The
-snapshot export is cut down to what is displayed: pairs under 12 balls are not exported, and the
-reliability table is aggregated in Hive before export.
+The dashboard has 12 views: overview, match explorer, win probability and win-probability-added (the
+curve, the per-ball swings and the five biggest), batting, bowling and phase economy (rank by economy
+or dot-ball %), match phases, player deep-dive, head-to-head matchups (the `matchup_lookup` table, with
+reliability tiers), venue and toss, pipeline monitoring (recorded results, not a live monitor), model
+scorecard (model comparison, reliability chart, permutation importance) and the what-if simulator. If
+the cluster cannot score a what-if state, a smaller offline logistic regression does and the page says
+so. The snapshot export is cut down to what is displayed: pairs under 12 balls are not exported, and
+the reliability table is aggregated in Hive before export.
 
 ### HDFS layout
 
@@ -210,6 +215,15 @@ reliability table is aggregated in Hive before export.
   from the legal-ball counter that drives every overs-remaining calculation.
 - **Bowler economy** excludes byes and legbyes but charges wides and no-balls, and
   wides/no-balls do not count as balls bowled.
+- **Bowler wickets** are bowled, caught, lbw, stumped, caught and bowled and hit
+  wicket. The MapReduce input carries every dismissal kind on a ball
+  (`wicket_kinds`), and run-outs and retirements are not credited.
+- **Rain-shortened chases.** `target.overs` is written OVERS.BALLS (43.4 is 43
+  overs and 4 balls), so the balls available are whole overs times
+  `balls_per_over` (5 in The Hundred) plus the digit. A fractional value means play
+  stopped there and the target is the par score at that ball. Such chases are in
+  every table except the win-probability training and scored tables, where their
+  after-the-fact target would leak the result.
 - **No leakage in player form.** Rolling form uses
   `Window.partitionBy(player_id).orderBy(match_date).rowsBetween(-10, -1)` -- the `-1`
   upper bound excludes the current match from its own average. Debutants get nulls

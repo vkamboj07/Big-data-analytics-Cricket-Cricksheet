@@ -24,6 +24,18 @@ if str(DASHBOARD_DIR) not in sys.path:
     sys.path.insert(0, str(DASHBOARD_DIR))
 
 import data_access as da
+import offline_scorer
+
+SUMMARY_SOURCE = (
+    "All 19,703 limited-overs matches (ODI, ODM, T20, IT20; men's and women's), "
+    "computed from the raw match files; super overs excluded."
+)
+
+
+def fmt(value, spec):
+    """Format a number, or a dash when there was nothing to divide by."""
+    return "-" if pd.isna(value) else format(value, spec)
+
 
 # ---------------------------------------------------------------------------
 # UI Theme & Styling Configuration
@@ -109,7 +121,7 @@ if view == "1. Overview & Architecture":
     st.title("Big Data Analytics on Cricket Ball-by-Ball Data")
     st.markdown(
         "A distributed Big Data and Machine Learning pipeline over the Cricsheet ball-by-ball dataset "
-        "comprising **22,818 matches** and **11,492,709 deliveries**. The system dynamically models "
+        f"comprising **22,818 matches** and **{metrics['total_deliveries']:,} deliveries**. The system dynamically models "
         "in-match run chase win probabilities, computes MapReduce phase bowler metrics, and provides "
         "decision-support analytics."
     )
@@ -150,7 +162,7 @@ if view == "1. Overview & Architecture":
             1. **Duckworth-Lewis Extension:** Expands beyond static overs/wickets to include current run rate, required run rate, resources left, and leakage-free rolling player form.
             2. **Separation of Concerns:** Uses Hadoop MapReduce for one-pass phase aggregation, Apache Hive for analytical warehousing, and Spark MLlib for iterative learning.
             3. **Strict Leakage Prevention:** Chronological train/test split (seasons < 2021/22 for train, >= 2021/22 for test); rolling player windows strictly end at row `-1`.
-            4. **Empirical Context Discovery:** Discovered and proved that missing gender/level context caused model bias; adding `is_female` and `is_international` reduced Log-Loss by 0.0053 and cut women's calibration bias by 60%.
+            4. **Empirical Context Discovery:** Missing gender/level context biased the model; adding `is_female` and `is_international` reduced Log-Loss by 0.0046 and cut the women's calibration gap by about 60% (internationals) and 70% (club).
             """
         )
 
@@ -161,9 +173,9 @@ if view == "1. Overview & Architecture":
             - **Best Held-Out Model:** Logistic Regression (**AUC {metrics['best_model_auc']:.4f}**, Log-Loss **{metrics['best_model_logloss']:.4f}**)
             - **Production Pipeline Model:** Gradient-Boosted Trees (**AUC {metrics['gbt_auc']:.4f}**, Accuracy **{metrics['gbt_accuracy']:.1%}**)
             - **All Synopsis Targets Met:**
-              - AUC: **0.9133** (Target >= 0.82)
-              - Brier Score: **0.1201** (Target <= 0.18)
-              - Log-Loss: **0.3727** (Target <= 0.50)
+              - AUC: **{metrics['gbt_auc']:.4f}** (Target >= 0.82)
+              - Brier Score: **{metrics['gbt_brier']:.4f}** (Target <= 0.18)
+              - Log-Loss: **{metrics['gbt_logloss']:.4f}** (Target <= 0.50)
             """
         )
 
@@ -307,7 +319,7 @@ elif view == "3. Dynamic Win Probability & WPA":
 # ===========================================================================
 elif view == "4. Batting Analytics":
     st.title("Batting Analytics Leaderboards & Profiling")
-    st.caption("Evaluated across real match deliveries. Metrics include strike rates, batting averages, boundary percentages, and dot-ball resistance.")
+    st.caption(SUMMARY_SOURCE)
 
     bat_df = da.batting_summary(conn)
     if bat_df.empty:
@@ -349,7 +361,6 @@ elif view == "4. Batting Analytics":
 # ===========================================================================
 elif view == "5. Bowling Analytics & Economy":
     st.title("Bowling Analytics & MapReduce Phase Economy")
-    st.caption("Calculated via Hadoop Streaming MapReduce and Spark analytical pipelines.")
 
     sub_view = st.radio("Bowling Analysis Angle", ["Phase-Wise Economy (MapReduce Job)", "Global Bowling Leaderboards"], horizontal=True)
 
@@ -357,7 +368,8 @@ elif view == "5. Bowling Analytics & Economy":
         st.subheader("Hadoop Streaming MapReduce Output: Phase-Wise Economy")
         st.info(
             "Derived from the Hadoop MapReduce job. Wides and no-balls are charged to the bowler but do not increment legal balls; "
-            "byes and legbyes are excluded. A dot ball is a legal delivery where no runs are conceded."
+            "byes and legbyes are excluded. A dot ball is a legal delivery where no runs are conceded. "
+            "Wickets are only those credited to the bowler (not run-outs or retirements)."
         )
 
         c1, c2, c3 = st.columns(3)
@@ -394,6 +406,7 @@ elif view == "5. Bowling Analytics & Economy":
 
     else:
         st.subheader("Global Bowling Leaderboards")
+        st.caption(SUMMARY_SOURCE + " Wickets are only those credited to the bowler.")
         bowl_df = da.bowling_summary(conn)
         if bowl_df.empty:
             st.info("Bowling summary data not available.")
@@ -414,6 +427,7 @@ elif view == "6. Match Phase Analysis":
         "**Middle Overs** (6-14 T20 / 10-39 ODI), and **Death Overs** (15+ T20 / 40+ ODI)."
     )
 
+    st.caption(SUMMARY_SOURCE)
     phase_df = da.phase_comparison(conn)
     if phase_df.empty:
         st.info("Phase comparison data not available.")
@@ -453,7 +467,7 @@ elif view == "6. Match Phase Analysis":
 # ===========================================================================
 elif view == "7. Player Analytics Deep-Dive":
     st.title("Player Analytics Deep-Dive & Form Profiling")
-    st.caption("Inspect individual historical career statistics, boundary profiles, and rolling form behavior.")
+    st.caption("Limited-overs career totals. " + SUMMARY_SOURCE)
 
     bat_df = da.batting_summary(conn)
     bowl_df = da.bowling_summary(conn)
@@ -464,19 +478,22 @@ elif view == "7. Player Analytics Deep-Dive":
     p_bat = bat_df[bat_df["batter"] == chosen_player]
     p_bowl = bowl_df[bowl_df["bowler"] == chosen_player]
 
-    k1, k2, k3, k4 = st.columns(4)
     if not p_bat.empty:
         r = p_bat.iloc[0]
+        st.markdown("#### Batting")
+        k1, k2, k3, k4 = st.columns(4)
         k1.metric("Total Runs", f"{int(r['runs']):,}")
-        k2.metric("Batting Average", f"{r['average']:.2f}")
-        k3.metric("Strike Rate", f"{r['strike_rate']:.1f}")
-        k4.metric("Boundary %", f"{r['boundary_pct']:.1f}%")
-    elif not p_bowl.empty:
+        k2.metric("Batting Average", fmt(r["average"], ".2f"))
+        k3.metric("Strike Rate", fmt(r["strike_rate"], ".1f"))
+        k4.metric("Boundary %", fmt(r["boundary_pct"], ".1f"))
+    if not p_bowl.empty:
         r = p_bowl.iloc[0]
+        st.markdown("#### Bowling")
+        k1, k2, k3, k4 = st.columns(4)
         k1.metric("Wickets", f"{int(r['wickets']):,}")
-        k2.metric("Economy", f"{r['economy']:.2f}")
-        k3.metric("Bowling SR", f"{r['strike_rate']:.1f}")
-        k4.metric("Dot Ball %", f"{r['dot_ball_pct']:.1f}%")
+        k2.metric("Economy", fmt(r["economy"], ".2f"))
+        k3.metric("Bowling SR", fmt(r["strike_rate"], ".1f"))
+        k4.metric("Dot Ball %", fmt(r["dot_ball_pct"], ".1f"))
 
     st.markdown("### Leakage-Free Rolling Player Form Methodology")
     st.info(
@@ -491,7 +508,7 @@ elif view == "7. Player Analytics Deep-Dive":
 # ===========================================================================
 elif view == "8. Head-to-Head & Matchups":
     st.title("Player-by-Player: Batter vs Bowler Matchup Analytics")
-    st.caption("1,168,224 head-to-head pairs evaluated across Cricsheet history, classified by statistical reliability tiers.")
+    st.caption(f"{metrics['matchup_pairs']:,} head-to-head records computed; this view holds those with at least 12 balls, classified by reliability tier.")
 
     mode = st.radio("Matchup Exploration Mode", ["Direct 1-on-1 Player Duel", "Search & Browse All Pairings"], horizontal=True)
 
@@ -587,17 +604,20 @@ elif view == "8. Head-to-Head & Matchups":
 # ===========================================================================
 elif view == "9. Venue & Toss Analytics":
     st.title("Venue Statistics & Toss Impact Analysis")
-    st.caption("Analysis of venue par scores, chasing bias, and empirical toss outcome correlations.")
+    st.caption(SUMMARY_SOURCE + " Scores and win percentages use only matches with an outright winner; "
+               "grounds with fewer than 5 matches in the chosen format are left out.")
 
     ven_df = da.venue_toss_summary(conn)
     if ven_df.empty:
         st.info("Venue summary data not available.")
     else:
         st.subheader("Venue Statistics (Avg Score & Chase Advantage)")
+        venue_format = st.radio("Format", ["T20", "50-over"], horizontal=True)
         st.dataframe(
-            ven_df.rename(columns={
+            ven_df[ven_df["format"] == venue_format].drop(columns="format").rename(columns={
                 "venue": "Venue",
                 "matches": "Matches",
+                "decided": "With a Winner",
                 "avg_inn1_score": "Avg 1st Innings Runs",
                 "chase_win_pct": "Chasing Team Win %",
                 "toss_win_match_win_pct": "Toss Winner Match Win %",
@@ -607,10 +627,14 @@ elif view == "9. Venue & Toss Analytics":
         )
 
         st.markdown("### Association vs. Causation in Toss Analysis")
+        toss = da.toss_summary(conn).iloc[0]
+        share = toss["toss_winner_won"] / toss["decided"]
+        margin = 1.96 * np.sqrt(share * (1 - share) / toss["decided"])
         st.info(
-            "Empirical Finding: Across 2,409 matches, the toss winner won the match **49.4%** of the time — indistinguishable from a fair coin flip (50.0%). "
-            "While broadcasters frequently overstate toss advantage, statistical modelling shows that once match-state variables "
-            "(runs required, balls left, wickets in hand) are controlled, toss outcome provides zero incremental predictive power."
+            f"Across {int(toss['decided']):,} matches with an outright winner, the toss winner also won the match "
+            f"**{share:.1%}** of the time (approximate 95% interval {share - margin:.1%} to {share + margin:.1%}). "
+            "This is a raw association over all formats and grounds. Toss is not an input to the win-probability "
+            "model, and its effect after allowing for the match state has not been tested."
         )
 
 
@@ -619,19 +643,24 @@ elif view == "9. Venue & Toss Analytics":
 # ===========================================================================
 elif view == "10. Big Data Pipeline Monitoring":
     st.title("Big Data Pipeline & Infrastructure Monitoring")
-    st.caption("Telemetry, verified dataset counts, and distributed processing status.")
+    st.caption("Results recorded from the pipeline's verification runs. This page does not monitor a live cluster.")
+    st.info(
+        "158 chases stopped by rain part-way through an over are in the pipeline outputs but not in the "
+        "win-probability training or scored tables: their target was set when play stopped, so a model "
+        "given it would be told the future."
+    )
 
     p1, p2, p3 = st.columns(3)
     p1.success("✅ **HDFS Storage**: 22,818 raw JSON match files loaded under `/data/raw/`.")
-    p2.success("✅ **PySpark ETL**: 11,492,709 deliveries flattened into Snappy-compressed Parquet.")
-    p3.success("✅ **Hadoop MapReduce**: 33,107 bowler phase rows verified with zero mismatches.")
+    p2.success(f"✅ **PySpark ETL**: {metrics['total_deliveries']:,} deliveries flattened into Snappy-compressed Parquet.")
+    p3.success(f"✅ **Hadoop MapReduce**: {metrics['mapreduce_rows']:,} bowler phase rows verified with zero mismatches.")
 
     st.markdown("### Pipeline Execution Verification Matrix")
     pipeline_stages = [
         {"Stage": "1. HDFS Ingestion", "Engine": "HDFS / bash", "Input": "22,818 JSON Files", "Output": "/data/raw/", "Verified Rows": 22818, "Status": "PASS"},
-        {"Stage": "2. PySpark ETL", "Engine": "Spark 3.1.1", "Input": "Raw JSON", "Output": "/data/processed/deliveries", "Verified Rows": 11492709, "Status": "PASS"},
-        {"Stage": "3. MapReduce Phase Job", "Engine": "Hadoop Streaming / YARN", "Input": "deliveries_tsv", "Output": "bowler_economy_by_phase", "Verified Rows": 33107, "Status": "PASS (0 mismatches)"},
-        {"Stage": "4. Hive Data Warehouse", "Engine": "Hive 2.3.2 / PostgreSQL", "Input": "Parquet & TSV", "Output": "10 External Tables (cricket)", "Verified Rows": 11492709, "Status": "PASS"},
+        {"Stage": "2. PySpark ETL", "Engine": "Spark 3.1.1", "Input": "Raw JSON", "Output": "/data/processed/deliveries", "Verified Rows": metrics["total_deliveries"], "Status": "PASS"},
+        {"Stage": "3. MapReduce Phase Job", "Engine": "Hadoop Streaming / YARN", "Input": "deliveries_tsv", "Output": "bowler_economy_by_phase", "Verified Rows": metrics["mapreduce_rows"], "Status": "PASS (0 mismatches)"},
+        {"Stage": "4. Hive Data Warehouse", "Engine": "Hive 2.3.2 / PostgreSQL", "Input": "Parquet & TSV", "Output": "10 External Tables (cricket)", "Verified Rows": metrics["total_deliveries"], "Status": "PASS"},
         {"Stage": "5. Feature Engineering", "Engine": "PySpark Window Functions", "Input": "deliveries, matches", "Output": "win_probability_training", "Verified Rows": 2565140, "Status": "PASS (no leakage)"},
         {"Stage": "6. ML Model Training", "Engine": "Spark MLlib", "Input": "Training Table", "Output": "GBT, LR, RF Models", "Verified Rows": 1363580, "Status": "PASS"},
         {"Stage": "7. Batch Scoring & WPA", "Engine": "Spark MLlib Pipeline", "Input": "All Historical Chases", "Output": "win_probability_by_ball", "Verified Rows": 2565140, "Status": "PASS"},
@@ -653,7 +682,8 @@ elif view == "11. Model Evaluation & Scorecard":
     st.dataframe(disp_comp.round(4), width="stretch")
 
     st.info(
-        "Key Finding: Logistic Regression achieves marginally better Log-Loss (0.3698 vs 0.3727) than Gradient-Boosted Trees. "
+        f"Key Finding: Logistic Regression achieves marginally better Log-Loss ({metrics['best_model_logloss']:.4f} vs "
+        f"{metrics['gbt_logloss']:.4f}) than Gradient-Boosted Trees. "
         "Tree models add little non-linearity because our feature engineering (required rate, run rate difference, resources left) "
         "already captures domain non-linearities."
     )
@@ -716,7 +746,7 @@ elif view == "12. What-If Win Simulator":
 
     if submitted:
         try:
-            prob, engine = da.score_state_in_container(
+            result = da.score_state_in_container(
                 score=score,
                 wickets=wickets,
                 balls_remaining=balls_remaining,
@@ -728,6 +758,21 @@ elif view == "12. What-If Win Simulator":
                 team_type=team_type,
             )
 
+            prob = result.probability
+            if result.fallback_reason:
+                info = offline_scorer.load_model()
+                held_out = info["held_out"]
+                agreement = info["agreement_with_spark_gbt"]
+                st.warning(
+                    "The Spark cluster did not score this state, so the number below comes from the smaller "
+                    "offline model, not the production model. On held-out seasons the offline model has "
+                    f"Log-Loss {held_out['logloss']:.4f} (Spark GBT {metrics['gbt_logloss']:.4f}) and differs "
+                    f"from the Spark GBT by {agreement['mean_abs_diff'] * 100:.1f} points on average "
+                    f"(5% of balls differ by more than {agreement['p95_abs_diff'] * 100:.1f})."
+                )
+                with st.expander("Why the cluster was not used"):
+                    st.code(result.fallback_reason, language=None)
+
             res1, res2, res3 = st.columns(3)
             res1.metric("Batting Team Win Chance", f"{prob * 100.0:.1f}%")
             res2.metric("Bowling Team Win Chance", f"{(1.0 - prob) * 100.0:.1f}%")
@@ -735,7 +780,7 @@ elif view == "12. What-If Win Simulator":
             rrr = (runs_needed * 6.0 / balls_remaining) if balls_remaining > 0 else 0
             res3.metric("Required Run Rate", f"{rrr:.2f} rpo")
 
-            st.caption(f"Scored via: **{engine}**")
+            st.caption(f"Scored via: **{result.engine}**")
 
             # Situation Diagnosis
             if prob >= 0.70:
@@ -743,7 +788,7 @@ elif view == "12. What-If Win Simulator":
             elif prob <= 0.30:
                 st.error(f"Situation Diagnosis: Defending team holds high leverage. High required rate ({rrr:.2f} rpo) and wickets lost pressure the chase.")
             else:
-                st.warning(f"Situation Diagnosis: Even contest (40-60% band). Next boundary or wicket will drastically shift leverage.")
+                st.warning(f"Situation Diagnosis: Open contest (chance between 30% and 70%). Next boundary or wicket will drastically shift leverage.")
 
         except Exception as exc:
             st.error(f"Scoring failed: {exc}")

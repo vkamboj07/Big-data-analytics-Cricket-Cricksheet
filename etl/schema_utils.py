@@ -1,7 +1,7 @@
 """Shared schema, paths and helpers for the Spark stages of the pipeline."""
 from pyspark.sql import SparkSession
-from pyspark.sql.types import (ArrayType, BooleanType, IntegerType, MapType,
-                               StringType, StructField, StructType)
+from pyspark.sql.types import (ArrayType, BooleanType, DoubleType, IntegerType,
+                               MapType, StringType, StructField, StructType)
 
 # --- HDFS layout -----------------------------------------------------------
 RAW_LIMITED_OVERS = "hdfs:///data/raw/limited_overs"
@@ -28,7 +28,7 @@ T20_TYPES = ("T20", "IT20")
 MAPREDUCE_COLUMNS = [
     "match_id", "match_type", "overs_cap", "innings_num", "over",
     "bowler", "bowler_id", "runs_total", "extra_wides", "extra_noballs",
-    "extra_byes", "extra_legbyes", "is_wicket",
+    "extra_byes", "extra_legbyes", "wicket_kinds",
 ]
 
 
@@ -98,7 +98,9 @@ _INNINGS = StructType([
     StructField("team", StringType()),
     StructField("overs", ArrayType(_OVER)),
     StructField("target", StructType([
-        StructField("overs", IntegerType()),
+        # OVERS.BALLS notation: 43.4 is 43 overs and 4 balls. Must not be an
+        # integer type, or Spark silently drops the innings of such a match.
+        StructField("overs", DoubleType()),
         StructField("runs", IntegerType()),
     ])),
     StructField("declared", BooleanType()),

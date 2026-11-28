@@ -15,9 +15,13 @@ T20_TYPES = ("T20", "IT20")
 COLUMNS = [
     "match_id", "match_type", "overs_cap", "innings_num", "over",
     "bowler", "bowler_id", "runs_total", "extra_wides", "extra_noballs",
-    "extra_byes", "extra_legbyes", "is_wicket",
+    "extra_byes", "extra_legbyes", "wicket_kinds",
 ]
 IDX = {name: i for i, name in enumerate(COLUMNS)}
+
+# Dismissals credited to the bowler. Run-outs, retirements and the rarer kinds
+# (obstructing the field, timed out and so on) are not the bowler's wicket.
+BOWLER_WICKETS = ("bowled", "caught", "lbw", "stumped", "caught and bowled", "hit wicket")
 
 
 def get_phase(over, match_type):
@@ -56,5 +60,6 @@ def to_int(value, default=0):
         return default
 
 
-def is_true(value):
-    return str(value).strip().lower() == "true"
+def bowler_wickets(wicket_kinds):
+    """How many of a ball's comma-separated dismissal kinds go to the bowler."""
+    return sum(kind in BOWLER_WICKETS for kind in wicket_kinds.split(","))

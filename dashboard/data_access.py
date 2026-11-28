@@ -5,7 +5,7 @@ Purpose:
 Responsibilities:
     - Provides a unified query interface for both live Apache Hive and local TSV snapshot fallbacks.
     - Connects to HiveServer2 via PyHive when available; falls back to verified TSV snapshots otherwise.
-    - Manages live match-state scoring via the Spark Docker cluster with graceful offline statistical fallback.
+    - Scores a what-if state in the Spark cluster, or with the offline model, saying which and why.
     - Provides data retrieval for match exploration, win probability curves, WPA, player matchups,
       bowler economy, batting/bowling leaderboards, venue/toss impact, and pipeline telemetry.
 """
@@ -13,17 +13,13 @@ Responsibilities:
 import os
 import subprocess
 from pathlib import Path
-from typing import Dict, Any, Tuple, Optional
+from typing import Dict, Any, NamedTuple, Tuple, Optional
 import pandas as pd
 
-# Optional offline scorer fallback for local / non-Docker execution
 try:
     from offline_scorer import score_state_offline
-except ImportError:
-    try:
-        from dashboard.offline_scorer import score_state_offline
-    except ImportError:
-        score_state_offline = None
+except ImportError:  # imported as dashboard.data_access
+    from dashboard.offline_scorer import score_state_offline
 
 CACHE_DIR = Path(__file__).parent / "data_cache"
 HIVE_HOST = os.environ.get("HIVE_HOST", "localhost")
@@ -98,6 +94,16 @@ def connect() -> Tuple[Any, Optional[str]]:
             )
 
 
+SPARK_ENGINE = "Spark cluster (GBT model in spark-master)"
+OFFLINE_ENGINE = "Offline fallback: logistic regression, no player form (NOT the Spark model)"
+
+
+class ScoreResult(NamedTuple):
+    probability: float
+    engine: str
+    fallback_reason: Optional[str]  # None when the Spark cluster did the scoring
+
+
 def score_state_in_container(
     score: int,
     wickets: int,
@@ -109,13 +115,15 @@ def score_state_in_container(
     gender: str = "male",
     team_type: str = "international",
     container: str = "spark-master",
-    timeout: int = 30,
-) -> Tuple[float, str]:
-    """Score a hypothetical state by running predict_live_state in the cluster,
-    with an automatic, graceful offline fallback if Docker is unavailable.
+    timeout: int = 300,
+) -> ScoreResult:
+    """Score a hypothetical state by running predict_live_state in the cluster.
 
-    Returns:
-        (probability, execution_engine_string)
+    A local Spark session is the obvious approach, but Spark does not run on
+    Java 18+ and Windows additionally needs winutils.exe. The spark-master
+    container already has a working Spark, the model and HDFS, so shell out to
+    it. If that fails, the offline model scores the state instead and the result
+    carries the reason, which callers must show.
     """
     cmd = [
         "docker", "exec", container, "/spark/bin/spark-submit",
@@ -134,29 +142,30 @@ def score_state_in_container(
     ]
 
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        proc = subprocess.run(cmd, capture_output=True, text=True,
+                              errors="replace", timeout=timeout)
+    except subprocess.TimeoutExpired:
+        reason = f"Spark did not answer within {timeout} seconds"
+    except OSError as exc:
+        reason = f"could not run docker: {exc}"
+    else:
         for line in (proc.stdout or "").splitlines():
             if "win probability for the chasing team:" in line:
-                prob = float(line.rsplit(":", 1)[1])
-                return prob, "Spark Cluster (Docker spark-master)"
-    except Exception:
-        # Fall back to offline scorer
-        pass
+                return ScoreResult(float(line.rsplit(":", 1)[1]), SPARK_ENGINE, None)
+        output = (proc.stderr or proc.stdout or "no output").strip()
+        reason = f"Spark scoring failed (exit code {proc.returncode}): {output[-800:]}"
 
-    if score_state_offline is not None:
-        prob = score_state_offline(
-            score=score,
-            wickets=wickets,
-            balls_remaining=balls_remaining,
-            target=target,
-            match_type=match_type,
-            overs_cap=overs_cap,
-            gender=gender,
-            team_type=team_type,
-        )
-        return prob, "Offline Statistical Inference Engine (Scikit-Learn MLlib-aligned)"
-
-    raise RuntimeError("Both Docker cluster and offline scorer are unavailable.")
+    probability = score_state_offline(
+        score=score,
+        wickets=wickets,
+        balls_remaining=balls_remaining,
+        target=target,
+        match_type=match_type,
+        overs_cap=overs_cap,
+        gender=gender,
+        team_type=team_type,
+    )
+    return ScoreResult(probability, OFFLINE_ENGINE, reason)
 
 
 def bowler_economy(conn, match_type: Optional[str] = None, phase: Optional[str] = None, min_balls: int = 300) -> pd.DataFrame:
@@ -266,24 +275,40 @@ def matchup_lookup(conn, fam: str, min_balls: int = 12) -> pd.DataFrame:
     return df[(df["fam"] == fam) & (df["balls"] >= min_balls)]
 
 
+def _local_summary(name: str) -> pd.DataFrame:
+    """A summary built from the raw match files. These are not Hive tables, so
+    they are read from the local cache whichever connector is in use."""
+    path = CACHE_DIR / f"{name}.tsv"
+    if not path.exists():
+        raise FileNotFoundError(
+            f"{path} missing - run: python dashboard/generate_analytical_cache.py"
+        )
+    return pd.read_csv(path, sep="\t")
+
+
 def batting_summary(conn) -> pd.DataFrame:
     """Retrieve top batters, strike rates, averages, boundaries."""
-    return conn.table("batting_summary")
+    return _local_summary("batting_summary")
 
 
 def bowling_summary(conn) -> pd.DataFrame:
     """Retrieve top bowlers, averages, strike rates, economy."""
-    return conn.table("bowling_summary")
+    return _local_summary("bowling_summary")
 
 
 def venue_toss_summary(conn) -> pd.DataFrame:
     """Retrieve venue statistics, toss impact, and chase success rates."""
-    return conn.table("venue_toss_summary")
+    return _local_summary("venue_toss_summary")
+
+
+def toss_summary(conn) -> pd.DataFrame:
+    """One row: how often the toss winner also won, over all decided matches."""
+    return _local_summary("toss_summary")
 
 
 def phase_comparison(conn) -> pd.DataFrame:
     """Retrieve phase comparison metrics across Powerplay, Middle, Death overs."""
-    return conn.table("phase_comparison")
+    return _local_summary("phase_comparison")
 
 
 def overview_metrics() -> Dict[str, Any]:
@@ -292,18 +317,19 @@ def overview_metrics() -> Dict[str, Any]:
         "total_matches": 22818,
         "limited_overs_matches": 19703,
         "test_matches": 3115,
-        "total_deliveries": 11492709,
-        "limited_overs_deliveries": 5986260,
+        "total_deliveries": 11539809,
+        "limited_overs_deliveries": 6033360,
         "scored_chase_deliveries": 2565140,
         "scored_chases": 17711,
         "player_registry_size": 594171,
-        "mapreduce_rows": 33107,
-        "matchup_pairs": 1168224,
+        "mapreduce_rows": 33180,
+        "matchup_pairs": 1173395,
         "train_rows": 1363580,
         "test_rows": 1201560,
-        "best_model_auc": 0.9140,
-        "best_model_logloss": 0.3698,
-        "gbt_auc": 0.9133,
-        "gbt_logloss": 0.3727,
-        "gbt_accuracy": 0.8248,
+        "best_model_auc": 0.9172,
+        "best_model_logloss": 0.3629,
+        "gbt_auc": 0.9158,
+        "gbt_logloss": 0.3670,
+        "gbt_brier": 0.1183,
+        "gbt_accuracy": 0.8279,
     }

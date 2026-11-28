@@ -9,6 +9,9 @@ Runs conceded are charged to the bowler for wides and no-balls but not for
 byes/legbyes, which are not the bowler's fault. Wides and no-balls do not
 count toward balls bowled.
 
+A wicket counts only when it is the bowler's: bowled, caught, lbw, stumped,
+caught and bowled or hit wicket. Run-outs and retirements do not count.
+
 A dot ball is a LEGAL ball on which the bowler is charged no runs, using the
 same charging rule as runs_conceded. So wides and no-balls are never dots, a
 wicket ball with no runs is a dot, and a bye or legbye ball is a dot (those runs
@@ -16,7 +19,7 @@ are not the bowler's). Some sources do not count bye balls as dots.
 """
 import sys
 
-from phase_utils import IDX, get_phase, is_true, parse_line, to_int
+from phase_utils import bowler_wickets, get_phase, parse_line, to_int
 
 # Number of leading tab-separated fields that make up the key. Must match
 # stream.num.map.output.key.fields in run_job.sh.
@@ -51,7 +54,7 @@ def main():
                          - to_int(row["extra_legbyes"]))
 
         legal_ball = 0 if (wides or noballs) else 1
-        wicket = 1 if is_true(row["is_wicket"]) else 0
+        wicket = bowler_wickets(row["wicket_kinds"])
         dot_ball = 1 if (legal_ball and runs_conceded == 0) else 0
 
         sys.stdout.write(

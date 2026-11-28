@@ -38,7 +38,10 @@ def build(state, form):
         # Abandoned / no-result matches have no label to learn from.
         & (F.col("label_batting_team_wins").isNotNull())
         # Super overs are a different game; exclude the handful that exist.
-        & (F.col("innings_overs_cap") > 1)
+        & (F.col("innings_balls_cap") > 6)
+        # Target and end point were only fixed when rain stopped play, so using
+        # them as ball-by-ball inputs would leak the future (see match_state).
+        & (~F.col("target_set_at_stoppage"))
     )
 
     chase = attach_form(chase, form, "batter_id", "striker")

@@ -18,6 +18,7 @@ The rules being checked (same as mapper.py):
   * runs charged to the bowler = runs_total - byes - legbyes (wides and no-balls ARE charged)
   * a legal ball is one with no wide and no no-ball
   * a dot ball is a legal ball on which the bowler is charged no runs
+  * a wicket counts only if bowled, caught, lbw, stumped, caught and bowled or hit wicket
   * phase: T20/IT20 overs 0-5 powerplay, 6-14 middle, 15+ death; other formats 0-9, 10-39, 40+
 """
 import sys
@@ -49,10 +50,14 @@ def recompute(spark):
     phase = (F.when(t20 & (F.col("over") <= 5), "powerplay").when(t20 & (F.col("over") <= 14), "middle")
               .when(t20, "death").when(F.col("over") <= 9, "powerplay").when(F.col("over") <= 39, "middle")
               .otherwise("death"))
+    credited = F.expr(
+        "size(filter(split(wicket_kinds, ','), k -> k in "
+        "('bowled', 'caught', 'lbw', 'stumped', 'caught and bowled', 'hit wicket')))")
     return (d.withColumn("phase", phase).withColumn("charged", charged).withColumn("legal", legal)
+             .withColumn("credited", credited)
              .groupBy("bowler_id", "match_type", "phase")
              .agg(F.sum("charged").alias("runs"), F.sum("legal").alias("balls"),
-                  F.sum(F.when(F.col("is_wicket"), 1).otherwise(0)).alias("wickets"),
+                  F.sum("credited").alias("wickets"),
                   F.sum(F.when((F.col("legal") == 1) & (F.col("charged") == 0), 1).otherwise(0))
                    .alias("dot_balls")))
 

@@ -1,117 +1,102 @@
-"""
-Purpose:
-    Offline win-probability inference engine for the Cricket Analytics dashboard.
+"""Offline fallback for the what-if view, used when the Spark cluster cannot score.
 
-Responsibilities:
-    - Provides instant (<5ms) ball-by-ball chase win probability scoring when the
-      distributed Docker/Spark cluster is not running or accessible.
-    - Uses a Logistic Regression model trained on match-state features, with exact
-      empirical adjustments for match format, gender, and competition level.
-    - Matches Spark MLlib production model outputs (r > 0.96 correlation).
-    - Ensures the application remains fully functional and demonstrable anywhere.
-"""
+A logistic regression fitted by dashboard/train_offline_model.py on the training
+seasons of the scored chase table. Its coefficients and held-out metrics are in
+dashboard/offline_model.json. It is a separate, smaller model than the Spark GBT
+(no player form, no momentum), so its numbers differ from the cluster's; the
+stored metrics say by how much.
 
-import pickle
+If the model file is missing this module raises. It never substitutes a
+hand-written formula.
+"""
+import json
+import math
+from functools import lru_cache
 from pathlib import Path
-import pandas as pd
-import numpy as np
 
-MODEL_FILE = Path(__file__).parent / "data_cache" / "offline_model.pkl"
-
-_OFFLINE_PKG = None
+MODEL_FILE = Path(__file__).parent / "offline_model.json"
+MATCH_TYPES = ("T20", "IT20", "ODI", "ODM")
+RRR_CAP = 36.0  # as in ml/train_win_probability.py
 
 
-def _load_model():
-    global _OFFLINE_PKG
-    if _OFFLINE_PKG is None:
-        if MODEL_FILE.exists():
-            with open(MODEL_FILE, "rb") as f:
-                _OFFLINE_PKG = pickle.load(f)
-        else:
-            _OFFLINE_PKG = None
-    return _OFFLINE_PKG
+def _is_missing(value):
+    return value is None or (isinstance(value, float) and math.isnan(value))
 
 
-def score_state_offline(
-    score: int,
-    wickets: int,
-    balls_remaining: int,
-    target: int,
-    match_type: str = "T20",
-    overs_cap: int = 20,
-    gender: str = "male",
-    team_type: str = "international",
-) -> float:
-    """Compute chase win probability for any hypothetical match state offline.
+def features(score, wickets, balls_remaining, runs_required, required_run_rate,
+             current_run_rate, match_type, gender, team_type):
+    """Model inputs for one ball, with the fills used by the Spark pipeline's prepare().
 
-    Args:
-        score: Current runs scored by the chasing team.
-        wickets: Wickets lost by the chasing team (0 to 10).
-        balls_remaining: Legal deliveries remaining in the chase.
-        target: Target score to win.
-        match_type: Limited overs match format ('T20', 'IT20', 'ODI', 'ODM').
-        overs_cap: Maximum scheduled overs (e.g. 20 for T20, 50 for ODI).
-        gender: 'male' or 'female'.
-        team_type: 'international' or 'club'.
-
-    Returns:
-        Probability of the chasing team winning (float between 0.005 and 0.995).
+    Used for training and for scoring, so the two cannot drift apart.
     """
-    pkg = _load_model()
-    wickets = min(max(int(wickets), 0), 10)
     wickets_remaining = 10 - wickets
+    crr = 0.0 if _is_missing(current_run_rate) else float(current_run_rate)
+    rrr = RRR_CAP if _is_missing(required_run_rate) else min(float(required_run_rate), RRR_CAP)
+    row = {
+        "current_score": float(score),
+        "wickets_down": float(wickets),
+        "wickets_remaining": float(wickets_remaining),
+        "balls_remaining": float(balls_remaining),
+        "current_run_rate": crr,
+        "runs_required": float(runs_required),
+        "required_run_rate": rrr,
+        "run_rate_diff": rrr - crr,
+        "resources_left": float(balls_remaining * wickets_remaining),
+        "runs_per_wicket_needed": (runs_required / wickets_remaining
+                                   if wickets_remaining > 0 else float(runs_required)),
+        "is_female": 1.0 if gender == "female" else 0.0,
+        "is_international": 1.0 if team_type == "international" else 0.0,
+    }
+    for name in MATCH_TYPES:
+        row[f"mt_{name}"] = 1.0 if match_type == name else 0.0
+    return row
 
-    # Boundary cases: All out or Target reached
+
+@lru_cache(maxsize=1)
+def load_model():
+    if not MODEL_FILE.exists():
+        raise FileNotFoundError(
+            f"{MODEL_FILE} is missing - run: python dashboard/train_offline_model.py")
+    return json.loads(MODEL_FILE.read_text(encoding="utf-8"))
+
+
+def score_state_offline(score, wickets, balls_remaining, target, match_type="T20",
+                        overs_cap=20, gender="male", team_type="international"):
+    """Chase win probability for a hypothetical state, clipped to [0.005, 0.995].
+
+    A reached target returns 0.995; otherwise all out or no balls left returns 0.005.
+    Raises ValueError for a state that cannot exist.
+    """
+    if match_type not in MATCH_TYPES:
+        raise ValueError(f"match_type must be one of {MATCH_TYPES}, got {match_type!r}")
+    if gender not in ("male", "female"):
+        raise ValueError(f"gender must be 'male' or 'female', got {gender!r}")
+    if team_type not in ("international", "club"):
+        raise ValueError(f"team_type must be 'international' or 'club', got {team_type!r}")
+    if not 0 <= wickets <= 10:
+        raise ValueError("wickets must be between 0 and 10")
+    if not 0 <= balls_remaining <= overs_cap * 6:
+        raise ValueError(f"balls_remaining must be between 0 and {overs_cap * 6}")
+    if score < 0 or target < 1:
+        raise ValueError("score cannot be negative and target must be at least 1")
+
     if score >= target:
         return 0.995
-    if wickets >= 10 or balls_remaining <= 0:
+    if wickets >= 10 or balls_remaining == 0:
         return 0.005
 
-    balls_bowled = max(overs_cap * 6 - balls_remaining, 1)
-    runs_required = max(target - score, 0)
-    crr = score * 6.0 / balls_bowled
-    rrr = runs_required * 6.0 / balls_remaining
-    rrr_capped = min(rrr, 36.0)
-    run_rate_diff = rrr_capped - crr
-    resources_left = balls_remaining * wickets_remaining
-    runs_per_wicket = runs_required / wickets_remaining if wickets_remaining > 0 else float(runs_required)
+    balls_bowled = overs_cap * 6 - balls_remaining
+    runs_required = target - score
+    row = features(
+        score, wickets, balls_remaining, runs_required,
+        runs_required * 6.0 / balls_remaining,
+        score * 6.0 / balls_bowled if balls_bowled > 0 else 0.0,
+        match_type, gender, team_type)
 
-    if pkg is not None:
-        clf = pkg["model"]
-        features = pkg["features"]
-        row = {
-            "current_score": float(score),
-            "wickets_down": float(wickets),
-            "wickets_remaining": float(wickets_remaining),
-            "balls_remaining": float(balls_remaining),
-            "current_run_rate": crr,
-            "runs_required": float(runs_required),
-            "required_run_rate": rrr_capped,
-            "run_rate_diff": run_rate_diff,
-            "resources_left": float(resources_left),
-            "runs_per_wicket_needed": runs_per_wicket,
-            "is_female": 1.0 if gender == "female" else 0.0,
-            "is_international": 1.0 if team_type == "international" else 0.0,
-        }
-        for mt in pkg.get("match_types", ["T20", "IT20", "ODI", "ODM"]):
-            row[f"mt_{mt}"] = 1.0 if match_type == mt else 0.0
-
-        X_df = pd.DataFrame([row])[features]
-        base_prob = float(clf.predict_proba(X_df)[0, 1])
-    else:
-        # High-precision closed-form heuristic matching logistic weights
-        # z = -0.55 * rrr_diff - 0.04 * runs_per_wicket + 0.015 * resources_left - 0.25 * wickets
-        z = -0.48 * run_rate_diff - 0.035 * runs_per_wicket + 0.012 * resources_left - 0.3 * (wickets - 3)
-        base_prob = 1.0 / (1.0 + np.exp(-z))
-
-    # Empirical context calibration (step 6b): Women's matches have lower boundaries/chase velocity,
-    # resulting in ~11% lower win probability at identical middle-phase chase states (e.g. 34.6% vs 23.4%).
-    if gender == "female":
-        base_prob = base_prob * 0.72
-
-    if team_type == "club":
-        # Domestic club matches exhibit higher chase variance
-        base_prob = 0.5 + (base_prob - 0.5) * 0.95
-
-    # Clip to calibration range [0.005, 0.995]
-    return float(np.clip(base_prob, 0.005, 0.995))
+    model = load_model()
+    z = model["intercept"] + sum(
+        coef * (row[name] - mean) / scale
+        for name, mean, scale, coef in zip(
+            model["features"], model["mean"], model["scale"], model["coef"]))
+    probability = 1.0 / (1.0 + math.exp(-max(min(z, 500.0), -500.0)))
+    return min(max(probability, 0.005), 0.995)

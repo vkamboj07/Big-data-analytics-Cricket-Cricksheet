@@ -21,6 +21,18 @@ import schema_utils as S  # noqa: E402
 LOOKBACKS = (12, 30)
 
 
+def innings_balls_cap(target_overs, overs_cap, balls_per_over):
+    """Legal balls available in the innings.
+
+    Cricsheet writes target.overs as OVERS.BALLS: 43.4 is 43 overs and 4 balls,
+    not 43.4 overs. An over is 5 balls in The Hundred, so never assume 6.
+    """
+    whole = F.floor(target_overs)
+    spare = F.round((target_overs - whole) * 10)
+    return F.coalesce(whole * balls_per_over + spare,
+                      overs_cap * balls_per_over).cast("int")
+
+
 def build(deliveries, matches):
     lo = deliveries.filter(F.col("format_group") == "limited_overs")
 
@@ -30,6 +42,7 @@ def build(deliveries, matches):
         F.col("winner").alias("match_winner"),
         F.col("result_type"),
         F.col("overs_cap").alias("match_overs_cap"),
+        "balls_per_over",
     )
     df = lo.join(m, lo["match_id"] == m["m_match_id"], "left").drop("m_match_id")
 
@@ -43,13 +56,20 @@ def build(deliveries, matches):
 
     # Rain-shortened matches: prefer the innings target's overs when present,
     # otherwise the match-level cap.
-    overs_cap = F.coalesce(F.col("target_overs"), F.col("overs_cap"),
-                           F.col("match_overs_cap"))
+    balls_cap = innings_balls_cap(
+        F.col("target_overs"),
+        F.coalesce(F.col("overs_cap"), F.col("match_overs_cap")),
+        F.coalesce(F.col("balls_per_over"), F.lit(6)))
+    # A target ending part-way through an over was set when rain stopped the
+    # chase: it is the par score at that ball, unknown while the chase was on.
+    at_stoppage = F.coalesce(F.col("target_overs") != F.floor("target_overs"),
+                             F.lit(False))
     df = (df
-          .withColumn("innings_overs_cap", overs_cap)
+          .withColumn("innings_balls_cap", balls_cap)
+          .withColumn("target_set_at_stoppage", at_stoppage)
           .withColumn("balls_remaining",
-                      F.greatest(overs_cap * 6 - F.col("balls_completed_in_innings"),
-                                 F.lit(0)))
+                      F.greatest(F.col("innings_balls_cap")
+                                 - F.col("balls_completed_in_innings"), F.lit(0)))
           .withColumn("wickets_remaining", F.lit(10) - F.col("wickets_down"))
           .withColumn("current_run_rate",
                       F.when(F.col("balls_completed_in_innings") > 0,
@@ -88,7 +108,7 @@ def build(deliveries, matches):
         "over", "delivery_idx", "ball_seq", "balls_completed_in_innings",
         "batter", "batter_id", "bowler", "bowler_id", "non_striker", "non_striker_id",
         "runs_total", "is_wicket", "is_legal_ball",
-        "innings_overs_cap", "target_runs",
+        "innings_balls_cap", "target_set_at_stoppage", "target_runs",
         "current_score", "wickets_down", "wickets_remaining", "balls_remaining",
         "current_run_rate", "runs_required", "required_run_rate",
         *[f"runs_last_{n}" for n in LOOKBACKS],

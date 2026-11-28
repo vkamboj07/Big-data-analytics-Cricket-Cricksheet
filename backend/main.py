@@ -65,6 +65,7 @@ class WhatIfResponse(BaseModel):
     current_run_rate: float
     runs_needed: int
     execution_engine: str
+    fallback_reason: Optional[str] = None
     situation_diagnosis: str
 
 
@@ -75,7 +76,7 @@ def root() -> Dict[str, Any]:
         "status": "online",
         "system": "Big Data Cricket Analytics Backend API",
         "data_layer": conn.label,
-        "dataset_records": "11,492,709 deliveries across 22,818 matches",
+        "dataset_records": "11,539,809 deliveries across 22,818 matches",
         "documentation": "/docs",
     }
 
@@ -151,17 +152,21 @@ def get_model_comparison() -> List[Dict[str, Any]]:
 @app.post("/api/predict", tags=["Machine Learning"], response_model=WhatIfResponse)
 def predict_live_state(req: WhatIfRequest) -> WhatIfResponse:
     """Predict chase win probability for any hypothetical match state."""
-    prob, engine = da.score_state_in_container(
-        score=req.score,
-        wickets=req.wickets,
-        balls_remaining=req.balls_remaining,
-        target=req.target,
-        match_type=req.match_type,
-        overs_cap=req.overs_cap,
-        model_path="hdfs:///data/models/win_probability_gbt",
-        gender=req.gender,
-        team_type=req.team_type,
-    )
+    try:
+        result = da.score_state_in_container(
+            score=req.score,
+            wickets=req.wickets,
+            balls_remaining=req.balls_remaining,
+            target=req.target,
+            match_type=req.match_type,
+            overs_cap=req.overs_cap,
+            model_path="hdfs:///data/models/win_probability_gbt",
+            gender=req.gender,
+            team_type=req.team_type,
+        )
+    except ValueError as exc:  # the offline model rejects impossible states
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    prob = result.probability
 
     balls_bowled = max(req.overs_cap * 6 - req.balls_remaining, 1)
     runs_needed = max(req.target - req.score, 0)
@@ -173,7 +178,7 @@ def predict_live_state(req: WhatIfRequest) -> WhatIfResponse:
     elif prob <= 0.30:
         diagnosis = f"Defending team holds high leverage: high required rate ({rrr:.2f} rpo) and wickets pressure the chase."
     else:
-        diagnosis = "Even contest (40-60% band): next boundary or wicket will drastically shift leverage."
+        diagnosis = "Open contest (chance between 30% and 70%): next boundary or wicket will drastically shift leverage."
 
     return WhatIfResponse(
         batting_win_probability=round(prob, 4),
@@ -181,6 +186,7 @@ def predict_live_state(req: WhatIfRequest) -> WhatIfResponse:
         required_run_rate=round(rrr, 2),
         current_run_rate=round(crr, 2),
         runs_needed=runs_needed,
-        execution_engine=engine,
+        execution_engine=result.engine,
+        fallback_reason=result.fallback_reason,
         situation_diagnosis=diagnosis,
     )

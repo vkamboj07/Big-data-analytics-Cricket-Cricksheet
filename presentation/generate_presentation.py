@@ -122,7 +122,7 @@ def create_deck():
     points2 = [
         ("Coarse State Representations: ", "Traditional methods (Duckworth-Lewis-Stern, WASP) reduce match context to simple overs remaining and wickets lost, ignoring current run rate, required rate pressure, momentum, and player form."),
         ("Static Pre-Match Bias: ", "Existing academic literature predominantly focuses on pre-match winner predictions based on historical win rates, failing to model real-time, ball-by-ball leverage shifts during run chases."),
-        ("Scale & Compute Bottleneck: ", "Ball-by-ball cricket data contains tens of millions of records. Single-machine Pandas workflows fail on memory limits during rolling window joins, requiring distributed big data architectures."),
+        ("Scale & Compute Bottleneck: ", "Ball-by-ball cricket data here runs to about 11.5 million records. Single-machine Pandas workflows fail on memory limits during rolling window joins, requiring distributed big data architectures."),
         ("Probability Trust & Calibration: ", "Existing sports probability models rarely evaluate calibration. Quoted probabilities often exhibit systematic over-optimism, requiring explicit reliability evaluation (Brier Score, Log-Loss, ECE).")
     ]
     for bold_txt, norm_txt in points2:
@@ -227,11 +227,11 @@ def create_deck():
 
     stats = [
         ("Total Match Records:", "22,818 complete cricket matches (19,703 limited-overs, 3,115 test matches)"),
-        ("Total Deliveries Ingested:", "11,492,709 ball-by-ball delivery records (5.98M limited-overs, 5.50M test)"),
-        ("Target ML Training Volume:", "2,565,140 chase deliveries across 17,711 matches with defined chase targets"),
+        ("Total Deliveries Ingested:", "11,539,809 ball-by-ball records x 36 columns (6,033,360 limited-overs, 5,506,449 test)"),
+        ("Target ML Training Volume:", "2,565,140 chase deliveries across 17,711 matches (158 rain-stopped chases are not modelled)"),
         ("Player Registry Coverage:", "594,171 player-match association records mapping on-field names to person IDs"),
-        ("MapReduce Output Scale:", "33,107 aggregated bowler phase records with legal balls, runs, wickets, and dot balls"),
-        ("Matchup Pairings Evaluated:", "1,168,224 head-to-head batter vs bowler pairings across all match formats"),
+        ("MapReduce Output Scale:", "33,180 aggregated bowler phase records with legal balls, runs, bowler's wickets, and dot balls"),
+        ("Matchup Pairings Evaluated:", "1,173,395 head-to-head batter vs bowler pairings, by format family and pooled"),
         ("Label Distribution:", "Chasing team wins: 50.8% | Defending team wins: 49.2% (Perfect natural balance)")
     ]
     for lbl, val in stats:
@@ -288,7 +288,7 @@ def create_deck():
         ("Nested JSON Challenge:", "Cricsheet files nest data 4 levels deep: match -> info/innings -> overs -> deliveries -> runs/extras/wickets. Schema inference across 22k files is computationally prohibitive."),
         ("Explicit Schema Contract:", "Defined strict Spark StructTypes in `etl/schema_utils.py` eliminating schema drift and turning missing optional keys into nulls rather than failures."),
         ("Deterministic Ordering:", "Used `F.posexplode('inn.overs')` and `F.posexplode('ov.deliveries')` to produce an immutable, chronological `delivery_idx` within each over, resolving Cricsheet's re-bowled delivery ambiguity."),
-        ("Target Fact & Dimension Outputs:", "Generated columnar Snappy-compressed Parquet tables: `deliveries` (11.5M rows x 35 cols), `matches` (22.8k rows x 26 cols), and `player_registry` (594k rows x 3 cols)."),
+        ("Target Fact & Dimension Outputs:", "Generated columnar Snappy-compressed Parquet tables: `deliveries` (11,539,809 rows x 36 cols), `matches` (22.8k rows x 26 cols), and `player_registry` (594k rows x 3 cols)."),
         ("MapReduce TSV Export:", "Extracted a limited-overs tab-separated feed (`/data/mapreduce_input/deliveries_tsv`) formatted specifically for Hadoop Streaming MapReduce.")
     ]
     for lbl, val in etl_points:
@@ -315,9 +315,9 @@ def create_deck():
     mr_points = [
         ("Analytical Goal:", "Calculate bowler economy rate, bowling strike rate, and dot-ball percentage segmented across Powerplay, Middle, and Death overs."),
         ("Streaming Mapper (`mapreduce/mapper.py`):", "Emits composite key `(bowler_id, match_type, phase)` and value `(runs_conceded, legal_ball, wicket, dot_ball)`."),
-        ("Cricket-Correct Charging Rules:", "Byes and legbyes are excluded from bowler runs; wides and no-balls are charged to the bowler but do NOT count as legal balls. Dot balls are legal balls with zero runs conceded."),
+        ("Cricket-Correct Charging Rules:", "Byes and legbyes are excluded from bowler runs; wides and no-balls are charged to the bowler but do NOT count as legal balls. Only the bowler's own wickets are credited (not run-outs or retirements). Dot balls are legal balls with zero runs conceded."),
         ("Streaming Reducer (`mapreduce/reducer.py`):", "Aggregates sums per composite key; computes `overs = balls / 6.0`, `economy = runs / overs`, `strike_rate = balls / wickets`, and `dot_ball_pct = 100 * dots / balls`."),
-        ("Verification & Zero Mismatches:", "The job output (33,107 rows) was independently recomputed using PySpark (`mapreduce/verify_with_spark.py`) — verified ZERO mismatches across all 33k rows.")
+        ("Verification & Zero Mismatches:", "The job output (33,180 rows) was recomputed using PySpark (`mapreduce/verify_with_spark.py`) and recounted from the raw files — ZERO mismatches across all 33,180 rows.")
     ]
     for lbl, val in mr_points:
         p = tf8.add_paragraph()
@@ -373,6 +373,7 @@ def create_deck():
         ("Leakage-Free Rolling Player Form:", "Player form uses `Window.partitionBy('player_id').orderBy('match_date').rowsBetween(-10, -1)`. The `-1` upper bound guarantees that the match being predicted never enters its own form calculation."),
         ("Match State Features (10):", "Current score, wickets down, wickets remaining, balls remaining, current run rate, runs required, required run rate, run rate difference, resources left (balls x wickets), runs per wicket needed."),
         ("Recent Momentum Features (4):", "Runs and wickets in the last 12 and 30 balls, strictly excluding the current ball (`rowsBetween(-N, -1)`)."),
+        ("Player Form Features (4):", "Striker strike rate and average, non-striker strike rate, and bowler economy over previous matches; match type is also an input."),
         ("Context Features (2):", "`is_female` (gender context) and `is_international` (competition level context).")
     ]
     for lbl, val in feat_points:
@@ -404,9 +405,9 @@ def create_deck():
     p.space_after = Pt(10)
 
     comp_results = [
-        ("Logistic Regression (maxIter=100):", "ROC-AUC: 0.9140 | Brier: 0.1192 | Log-Loss: 0.3698 | Accuracy: 82.6% | Train: 19s (BEST MODEL)"),
-        ("Gradient-Boosted Trees (60 trees, depth 5):", "ROC-AUC: 0.9133 | Brier: 0.1201 | Log-Loss: 0.3727 | Accuracy: 82.5% | Train: 73s (PRODUCTION)"),
-        ("Random Forest (100 trees, depth 8):", "ROC-AUC: 0.9054 | Brier: 0.1264 | Log-Loss: 0.3974 | Accuracy: 81.9% | Train: 55s"),
+        ("Logistic Regression (maxIter=100):", "ROC-AUC: 0.9172 | Brier: 0.1170 | Log-Loss: 0.3629 | ECE: 0.0106 | Accuracy: 82.9% | Train: 19s (BEST MODEL)"),
+        ("Gradient-Boosted Trees (60 trees, depth 5):", "ROC-AUC: 0.9158 | Brier: 0.1183 | Log-Loss: 0.3670 | ECE: 0.0154 | Accuracy: 82.8% | Train: 79s (PRODUCTION)"),
+        ("Random Forest (100 trees, depth 8):", "ROC-AUC: 0.9083 | Brier: 0.1245 | Log-Loss: 0.3921 | ECE: 0.0333 | Accuracy: 82.1% | Train: 57s"),
     ]
     for m_name, m_stats in comp_results:
         p = tf11.add_paragraph()
@@ -422,7 +423,7 @@ def create_deck():
         p.space_after = Pt(8)
 
     p = tf11.add_paragraph()
-    p.text = "Key Academic Takeaway: Logistic Regression is marginally superior to GBT and wins 8 of 10 held-out seasons. Tree models add little non-linearity because our domain feature engineering (RRR, run rate difference, resources left) already captures the non-linear dynamics."
+    p.text = "Key Academic Takeaway: Logistic Regression is marginally superior to GBT and wins 9 of 10 held-out seasons on Log-Loss. Likely reason: our domain feature engineering (RRR, run rate difference, resources left) already captures the non-linear dynamics. The metric gain from the 2026-11-28 data fix comes from counting 5-ball overs correctly, not from the recovered rain-affected matches."
     p.font.size = Pt(13)
     p.font.italic = True
     p.font.color.rgb = COLOR_TEXT_DARK
@@ -436,8 +437,8 @@ def create_deck():
     tf12 = tb12.text_frame
 
     calib_points = [
-        ("The Raw Calibration Problem:", "Uncalibrated models showed systematic over-optimism: in the 45-85% predicted band, chasing teams won 4-6 points less often than predicted. Calibration makes '70%' mean an actual 70% win rate."),
-        ("Isotonic Regression Post-Processing:", "Fit isotonic regression on the first 5 held-out seasons and evaluated on the last 5 unseen seasons. Reduced Log-Loss from 0.3718 to 0.3682 and Expected Calibration Error (ECE) from 0.0188 to 0.0108."),
+        ("The Raw Calibration Problem:", "In the 45-85% predicted band the raw model still over-predicts chasing wins, by about 6 points (women's internationals), 3 (men's internationals) and 2 (women's club). Calibration aims to make '70%' mean a 70% win rate."),
+        ("Isotonic Regression Post-Processing:", "Fit isotonic regression on the first 5 held-out seasons and evaluated on the last 5 unseen seasons. Reduced Log-Loss from 0.3660 to 0.3625 and Expected Calibration Error (ECE) from 0.0170 to 0.0100."),
         ("Probability Clipping [0.005, 0.995]:", "Avoids claiming absolute mathematical certainty during mid-match states; preserves metric neutrality while reflecting cricket reality."),
         ("Win Probability Added (WPA):", "Measures delivery impact: `WPA_t = P_t - P_{t-1}` from the chasing team's perspective. Positive WPA indicates batting leverage; negative WPA indicates bowling leverage."),
         ("Mathematical Telescoping Invariant:", "Verified across all 17,711 chases: `sum(WPA_t) == P_final - P_initial` with exactly 0.0 telescoping error.")
@@ -471,10 +472,10 @@ def create_deck():
     p.space_after = Pt(6)
 
     fi_ranks = [
-        ("1. Chase Pressure (runs required, RRR, rate difference, runs/wicket):", "+0.749 GBT | +1.091 LR (DOMINANT FACTOR)"),
-        ("2. Overs & Wickets in Hand (D/L-style resources):", "+0.021 GBT | +0.107 LR"),
-        ("3. Rolling Player Form (striker SR/avg, bowler economy):", "+0.019 GBT | +0.017 LR"),
-        ("4. Context (Gender & Competition Level):", "+0.017 GBT | +0.024 LR"),
+        ("1. Chase Pressure (runs required, RRR, rate difference, runs/wicket):", "+0.764 GBT | +1.112 LR (DOMINANT FACTOR)"),
+        ("2. Rolling Player Form (striker SR/avg, bowler economy):", "+0.018 GBT | +0.018 LR"),
+        ("3. Context (Gender & Competition Level):", "+0.017 GBT | +0.025 LR"),
+        ("4. Overs & Wickets in Hand (D/L-style resources):", "+0.016 GBT | +0.100 LR"),
         ("5. Scoreboard Basics (current score, CRR):", "+0.007 GBT | +0.029 LR"),
         ("6. Recent Momentum (runs/wickets last 12/30 balls):", "+0.002 GBT | +0.002 LR (MINIMAL IMPACT)")
     ]
@@ -491,7 +492,7 @@ def create_deck():
         p.space_after = Pt(4)
 
     p = tf13.add_paragraph()
-    p.text = "Major Empirical Discovery: The 'era shift' hypothesis for over-optimism was debunked. Over-optimism was concentrated in women's cricket (+16.7 pts) because women's cricket doubled its share of data while lacking a gender indicator. Adding `is_female` and `is_international` reduced Log-Loss by 0.0053 and cut bias by 60%."
+    p.text = "Major Empirical Discovery: The 'era shift' hypothesis for over-optimism was debunked. Over-optimism was largely missing gender/level context while women's cricket doubled its share of data. Re-run on the fixed data (with vs without `is_female` and `is_international`): GBT Log-Loss 0.3714 to 0.3668 (-0.0046, 95% CI -0.0066 to -0.0025, 9 of 10 seasons); GBT 45-85% calibration gap +17.1 to +7.2 points for women's internationals (cut about 60%) and +10.9 to +2.9 for women's club (about 70%). Logistic Regression: -0.0057 (10 of 10 seasons), women's international gap +18.8 to +2.2. The production model's own gaps are on the calibration slide."
     p.font.size = Pt(12)
     p.font.italic = True
     p.font.color.rgb = COLOR_TEXT_DARK
@@ -505,12 +506,12 @@ def create_deck():
     tf14 = tb14.text_frame
 
     demo_steps = [
-        ("1. Architecture & Pipeline Telemetry:", "Demonstrates the live HDFS storage state, 11.5M deliveries, 33k MapReduce rows, and verified data health."),
+        ("1. Architecture & Pipeline Telemetry:", "Demonstrates the live HDFS storage state, 11,539,809 deliveries, 33,180 MapReduce rows, and verified data health."),
         ("2. Dynamic Match Chase Explorer:", "Visualizes ball-by-ball win probability curve, WPA delivery swings, and the top 5 match turning points for any chase."),
         ("3. MapReduce Bowler Economy View:", "Ranks bowlers by economy and dot-ball percentage across Powerplay, Middle, and Death phases."),
         ("4. Batter vs Bowler Matchup Lookup:", "Evaluates 1.17M head-to-head records with sample-size reliability tiers and expected strike-rate z-scores."),
         ("5. Model Evaluation Scorecard:", "Displays the 3-model benchmark table, 10-decile calibration curves, and permutation feature importance."),
-        ("6. What-If Chase Simulation Engine:", "Accepts hypothetical match states (e.g. 120/4 chasing 180 with 36 balls left) and outputs instant calibrated win probabilities.")
+        ("6. What-If Chase Simulation Engine:", "T20, 120/4 chasing 180 with 36 balls left: Spark GBT gives 38.8% (men's international) and 29.1% (women's international); a labelled offline model is the fallback.")
     ]
     for stp, dsc in demo_steps:
         p = tf14.add_paragraph()
@@ -535,8 +536,8 @@ def create_deck():
 
     concl_points = [
         ("Demonstrated Big Data Competence:", "Successfully designed, executed, and verified a 7-stage distributed pipeline over 11.5M records using HDFS, MapReduce, Hive, and Spark MLlib."),
-        ("Rigorous Academic Methodology:", "Zero leakage (chronological split, rolling windows ending at -1); all 3 synopsis targets met (AUC 0.913, Brier 0.120, Log-Loss 0.373)."),
-        ("Honest Scientific Limitations:", "Pseudo-distributed single-node Docker cluster (demonstrates architecture, not cluster speed-up); no live ball-by-ball feed; matchup sample sparsity prevents inclusion as an ML feature."),
+        ("Rigorous Academic Methodology:", "Zero leakage (chronological split, rolling windows ending at -1); all 3 synopsis targets met (AUC 0.916, Brier 0.118, Log-Loss 0.367)."),
+        ("Honest Scientific Limitations:", "Pseudo-distributed single-node Docker cluster (demonstrates architecture, not cluster speed-up); no live ball-by-ball feed; matchup sample sparsity prevents inclusion as an ML feature; 158 rain-stopped chases are not modelled; calibration bias remains for women's matches and men's internationals."),
         ("Ready for University Viva Defense:", "Comprehensive viva preparation covering Big Data architectural choices, leakage prevention, mathematical invariants, and individual member contributions.")
     ]
     for lbl, val in concl_points:
@@ -551,6 +552,12 @@ def create_deck():
         r2.font.size = Pt(14)
         r2.font.color.rgb = COLOR_TEXT_MUTED
         p.space_after = Pt(12)
+
+    # Text boxes do not wrap by default; without this long lines run off the slide.
+    for slide in prs.slides:
+        for shape in slide.shapes:
+            if shape.has_text_frame:
+                shape.text_frame.word_wrap = True
 
     prs.save(str(OUTPUT_FILE))
     print(f"Presentation successfully created at: {OUTPUT_FILE}")

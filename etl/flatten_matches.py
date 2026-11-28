@@ -129,6 +129,9 @@ def build_deliveries(raw):
         F.size(F.coalesce(d["wickets"], F.array())).alias("num_wickets"),
         wicket["player_out"].alias("player_out"),
         wicket["kind"].alias("wicket_kind"),
+        # Every dismissal on the ball, not just the first: the bowler's wicket can
+        # be listed after a retirement. Empty when nobody was out.
+        F.concat_ws(",", d["wickets"]["kind"]).alias("wicket_kinds"),
         F.size(F.coalesce(wicket["fielders"], F.array())).alias("num_fielders"),
         d["review"]["decision"].alias("review_decision"),
     )

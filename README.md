@@ -3,9 +3,8 @@
 [![Big Data](https://img.shields.io/badge/Big%20Data-HDFS%20%7C%20MapReduce%20%7C%20Hive%20%7C%20PySpark-blue.svg)](#architecture)
 [![Spark MLlib](https://img.shields.io/badge/Machine%20Learning-Spark%20MLlib%20(GBT%2C%20LR%2C%20RF)-orange.svg)](#machine-learning-pipeline)
 [![Course](https://img.shields.io/badge/Course-CSE%203712%20Big%20Data%20Analytics-green.svg)](#course-outcomes--rubric-alignment)
-[![Tests](https://img.shields.io/badge/Tests-10%2F10%20PASSING-brightgreen.svg)](#automated-testing--validation)
 
-An enterprise-grade, academically defensible Big Data Analytics system built over the complete [Cricsheet](https://cricsheet.org) ball-by-ball cricket dataset (**22,818 matches**, **11,492,709 deliveries**, 3.8 GB JSON). The system dynamically estimates, **after every delivery of a run chase**, the calibrated probability of the chasing team winning, quantifies delivery leverage via **Win Probability Added (WPA)**, calculates phase-wise bowler economy using **Hadoop Streaming MapReduce**, provides **SQL warehousing via Apache Hive**, and serves insights through an **interactive 12-view analytics dashboard**.
+An enterprise-grade, academically defensible Big Data Analytics system built over the complete [Cricsheet](https://cricsheet.org) ball-by-ball cricket dataset (**22,818 matches**, **11,539,809 deliveries**, 3.8 GB JSON). The system dynamically estimates, **after every delivery of a run chase**, the calibrated probability of the chasing team winning, quantifies delivery leverage via **Win Probability Added (WPA)**, calculates phase-wise bowler economy using **Hadoop Streaming MapReduce**, provides **SQL warehousing via Apache Hive**, and serves insights through an **interactive 12-view analytics dashboard**.
 
 ---
 
@@ -76,11 +75,11 @@ All statistics are directly measured from the project repository:
 | Metric | Measured Value | Notes |
 |---|---|---|
 | **Total Matches Ingested** | **22,818** | 19,703 limited-overs (ODI/T20), 3,115 test matches |
-| **Total Deliveries Ingested** | **11,492,709** | 5,986,260 limited-overs, 5,506,449 test |
-| **Scored Chase Deliveries** | **2,565,140** | 17,711 chases with defined target scores |
+| **Total Deliveries Ingested** | **11,539,809** | 6,033,360 limited-overs, 5,506,449 test |
+| **Scored Chase Deliveries** | **2,565,140** | 17,711 chases with defined target scores; rain-stopped chases left out |
 | **Unique Players in Registry** | **594,171** | Maps on-field match names to unique person IDs |
-| **MapReduce Bowler Phase Rows** | **33,107** | Powerplay, Middle, Death economy & dot-ball stats |
-| **Batter vs Bowler Matchups** | **1,168,224** | 290,684 qualified pairs ($\ge$ 12 balls) |
+| **MapReduce Bowler Phase Rows** | **33,180** | Powerplay, Middle, Death economy & dot-ball stats |
+| **Batter vs Bowler Matchups** | **1,173,395** | 292,866 qualified pairs ($\ge$ 12 balls) |
 | **Chronological Train Rows** | **1,363,580** | Seasons prior to 2021/22 |
 | **Held-Out Test Rows** | **1,201,560** | Seasons 2021/22 onward (unseen test set) |
 | **Class Balance** | **50.8% / 49.2%** | Chasing team wins vs defending team wins |
@@ -118,7 +117,7 @@ flowchart LR
 - Transforms nested JSON into columnar Snappy-compressed Parquet.
 - Enforces an explicit StructType schema in `etl/schema_utils.py` to eliminate schema inference overhead.
 - Script: `etl/flatten_matches.py` produces:
-  - `/data/processed/deliveries` (11,492,709 rows x 35 columns)
+  - `/data/processed/deliveries` (11,539,809 rows x 36 columns)
   - `/data/processed/matches` (22,818 rows x 26 columns)
   - `/data/processed/player_registry` (594,171 rows x 3 columns)
   - `/data/mapreduce_input/deliveries_tsv` (Limited-overs feed for MapReduce)
@@ -129,7 +128,8 @@ flowchart LR
   - Byes & legbyes are excluded from bowler runs conceded.
   - Wides & no-balls are charged to the bowler but do not count as legal balls.
   - Dot balls are legal deliveries on which zero runs are conceded.
-- **Verification:** The 33,107 output rows were independently recomputed in Spark (`mapreduce/verify_with_spark.py`) — **Zero mismatches across all 33k rows**.
+  - Wickets are the bowler's only: bowled, caught, lbw, stumped, caught and bowled, hit wicket.
+- **Verification:** The 33,180 output rows were independently recomputed in Spark (`mapreduce/verify_with_spark.py`) — **Zero mismatches across all 33k rows**. A third recount from the raw JSON (`dashboard/generate_analytical_cache.py`) also matches on runs, balls, wickets and dots.
 
 ### Stage 4: Apache Hive Data Warehousing
 - 10 external tables in database `cricket` mapped to HDFS Parquet and TSV files.
@@ -140,6 +140,7 @@ flowchart LR
   - Date split: Seasons < 2021/22 for training, $\ge$ 2021/22 for testing.
   - Rolling player form: `Window.partitionBy('player_id').orderBy('match_date').rowsBetween(-10, -1)`. Upper bound `-1` guarantees the match being predicted never enters its own form calculation.
   - Momentum: Runs and wickets in last 12 and 30 balls (`rowsBetween(-N, -1)`).
+- Rain-shortened chases: `target.overs` is OVERS.BALLS (43.4 = 43 overs and 4 balls), and an over is 5 balls in The Hundred. Chases whose target was set when rain stopped play part-way through an over are not used to train or score the model.
 - Derived features: Current run rate, required run rate, run rate difference, resources left ($balls \times wickets$), runs per wicket needed, `is_female`, `is_international`.
 
 ### Stage 6: Machine Learning Benchmark (Spark MLlib)
@@ -147,15 +148,15 @@ Evaluated on **1,201,560 identical held-out deliveries**:
 
 | Model | ROC-AUC | Brier Score | Log-Loss | ECE | Accuracy | F1 Score | Train Time |
 |---|---|---|---|---|---|---|---|
-| **Logistic Regression** | **0.9140** | **0.1192** | **0.3698** | **0.0093** | **82.6%** | **0.8211** | **19 s** |
-| **Gradient-Boosted Trees** | 0.9133 | 0.1201 | 0.3727 | 0.0164 | 82.5% | 0.8198 | 73 s |
-| **Random Forest** | 0.9054 | 0.1264 | 0.3974 | 0.0333 | 81.9% | 0.8129 | 55 s |
+| **Logistic Regression** | **0.9172** | **0.1170** | **0.3629** | **0.0106** | **82.9%** | **0.8231** | **19 s** |
+| **Gradient-Boosted Trees** | 0.9158 | 0.1183 | 0.3670 | 0.0154 | 82.8% | 0.8223 | 79 s |
+| **Random Forest** | 0.9083 | 0.1245 | 0.3921 | 0.0333 | 82.1% | 0.8149 | 57 s |
 
-- **Synopsis Targets Met:** AUC $\ge$ 0.82 (0.9133), Brier $\le$ 0.18 (0.1201), Log-Loss $\le$ 0.50 (0.3727).
+- **Synopsis Targets Met:** AUC $\ge$ 0.82 (0.9158), Brier $\le$ 0.18 (0.1183), Log-Loss $\le$ 0.50 (0.3670).
 - **Finding:** Logistic Regression matches or edges GBT because our feature engineering captures domain non-linearities.
 
 ### Stage 7: Calibration & Win Probability Added (WPA)
-- **Isotonic Calibration:** Corrected systematic 4-6 point over-optimism in mid-range probabilities. ECE reduced from 0.0188 to 0.0108.
+- **Isotonic Calibration:** Corrects the remaining over-optimism in high mid-range probabilities. ECE on the evaluation seasons falls from 0.0170 to 0.0100.
 - **Probability Clipping:** Bound within $[0.005, 0.995]$ to avoid claiming false certainty.
 - **Win Probability Added (WPA):** $WPA_t = P_t - P_{t-1}$.
 - **Telescoping Invariant:** Verified $\sum WPA_t = P_{final} - P_{initial}$ with 0.0 error across all 17,711 chases.
@@ -177,9 +178,9 @@ Launch the dashboard:
 5. **Bowling Analytics & Economy:** MapReduce phase economy rankings, dot-ball %, and bowling averages.
 6. **Match Phase Analysis:** Comparative breakdown of Powerplay, Middle, and Death overs across T20 and ODI formats.
 7. **Player Analytics Deep-Dive:** Comprehensive profile and leakage-free form analysis for any player.
-8. **Head-to-Head & Matchups:** 1.17M batter vs bowler pairings with sample-size reliability tiers.
+8. **Head-to-Head & Matchups:** batter vs bowler records with at least 12 balls (of 1.17M computed), with sample-size reliability tiers.
 9. **Venue & Toss Analytics:** Venue par rates, chase success rates, and empirical toss association vs causation analysis.
-10. **Big Data Pipeline Monitoring:** Verified row counts, storage paths, and data quality telemetry.
+10. **Big Data Pipeline Monitoring:** Row counts and statuses recorded from verification runs (not live monitoring).
 11. **Model Evaluation & Scorecard:** 3-model benchmark table, 10-decile reliability curves, and permutation feature importance.
 12. **What-If Win Simulator:** Interactive chase simulator with dynamic context switches (Men's/Women's, International/Club).
 
@@ -187,23 +188,21 @@ Launch the dashboard:
 
 ## Automated Testing & Validation
 
-The project includes an automated test suite verifying data integrity, cricket rules, and mathematical invariants:
-
 ```bash
-./venv/Scripts/python.exe -m unittest tests/test_cricket_pipeline.py -v
+./venv/Scripts/python.exe -m unittest tests.test_cricket_pipeline -v
 ```
 
-### Verified Tests (10/10 PASSING):
-- `test_01_raw_json_parsing`: Verifies JSON structure and mandatory metadata keys.
-- `test_02_phase_classification`: Verifies T20 (0-5, 6-14, 15+) and ODI (0-9, 10-39, 40+) phase boundaries.
-- `test_03_mapreduce_mapper_invariants`: Verifies legal ball rules, bye exclusions, and dot-ball definitions.
-- `test_04_mapreduce_reducer_arithmetic`: Verifies economy, strike rate, and dot-ball percentage arithmetic.
-- `test_05_player_form_leakage_guard`: Verifies `rowsBetween(-10, -1)` leakage guard in player form code.
-- `test_06_wpa_telescoping_sum`: Verifies $\sum WPA = P_{final} - P_{initial}$ invariant.
-- `test_07_calibration_clipping_bounds`: Verifies probability clipping within $[0.005, 0.995]$.
-- `test_08_data_cache_integrity`: Verifies presence and row validity of all 12 snapshot TSV files.
-- `test_09_offline_scorer_benchmark_states`: Verifies offline inference engine against Spark benchmark states.
-- `test_10_dashboard_views_render`: Verifies that Streamlit AppTest renders all 12 views without exceptions.
+22 tests. Those that need the raw match files or `dashboard/data_cache/` are skipped, with the reason, when the data is absent. None of them needs the Docker cluster, and none runs Spark.
+
+| Group | What is checked |
+|---|---|
+| MapReduce | Phase boundaries; the real `mapper.py` and `reducer.py` run on hand-made input (extras, byes, bowler's wickets vs run-outs, dot balls, economy) |
+| Summary rules | Batting and bowling figures on a hand-made match (byes, run-outs, no-balls, super overs, toss and chase) |
+| Offline scorer | Same train/test row counts as Spark; held-out metrics; closeness to the Spark benchmark state; probabilities move the right way; impossible states rejected; no guess if the model file is missing |
+| Scoring fallback | A Spark answer is used when there is one; every fallback carries a reason (cluster mocked) |
+| Leakage guard | A text check that the player-form window ends at row -1 |
+| Data | Raw files parse; snapshot row counts and MapReduce totals match the last pipeline run; summaries cover 19,703 matches; WPA sums to last minus first probability for one match |
+| Dashboard | All 12 views and their sub-modes render without errors; the simulator submits and shows the fallback warning |
 
 ---
 
@@ -212,11 +211,14 @@ The project includes an automated test suite verifying data integrity, cricket r
 ### Prerequisites
 - Windows 10/11 or Linux
 - Python 3.13 or 3.14 (Virtualenv provided in `venv/`)
+- The raw Cricsheet JSON files in `data/raw/all_json/` (not in Git)
 - *(Optional for live cluster execution)* Docker Desktop with WSL2
 
 ### Execution Modes:
 1. **Standalone Offline Mode (Immediate Demo):**
-   - The virtual environment in `venv/` is fully operational with Streamlit, Pandas, NumPy, Scikit-learn, etc.
+   - `venv/` and `dashboard/data_cache/` are not in Git. Create the environment, and export the pipeline snapshots (`dashboard/export_snapshots.sh`, needs the cluster) once.
+   - Build the batting, bowling, phase and venue summaries: `python dashboard/generate_analytical_cache.py`
+   - The offline model is committed (`dashboard/offline_model.json`); refit it with `python dashboard/train_offline_model.py`
    - Run tests: `./venv/Scripts/python.exe -m unittest tests/test_cricket_pipeline.py -v`
    - Run dashboard: `./venv/Scripts/python.exe -m streamlit run dashboard/app.py`
 2. **Distributed Docker Cluster Mode (When Docker Desktop is Active):**
@@ -233,7 +235,10 @@ The project includes an automated test suite verifying data integrity, cricket r
 1. **Pseudo-Distributed Cluster:** Runs a 10-container cluster on a single host. Demonstrates full architectural integration, but not physical cluster scalability or fault tolerance.
 2. **Historical Batch Analysis:** Trained on historical deliveries; no real-time live match streaming feed is attached.
 3. **Matchup Sparsity:** 83% of T20 batter-bowler pairings have fewer than 12 balls. Matchups are kept as a browsable lookup with reliability tiers, deliberately excluded from the ML feature vector to prevent overfitting.
-4. **Residual Calibration Bias:** After adding context features, women's matches still exhibit ~5 point over-optimism in mid-range probabilities due to boundary velocity differences.
+4. **Residual Calibration Bias:** In the 45-85% band the raw model is still over-optimistic by about 6 points for women's internationals, 3 for men's internationals and 2 for women's club matches; the cause has not been established.
+5. **Rain-stopped chases are not modelled:** 158 chases ended part-way through an over by rain are in the deliveries, MapReduce and matchup outputs, but have no win-probability curve, because their target was only set when play stopped. Chases stopped at the end of an over may carry the same kind of target and are still included.
+6. **Older feature evaluations:** the gender/level comparison was re-run after the November 2026 data fix and holds (GBT log-loss change -0.0046, 95% interval -0.0066 to -0.0025). The opponent experiment and the venue placebo and GBT venue tests predate the fix.
+7. **Offline what-if fallback:** a smaller logistic regression, not the Spark model. On held-out seasons: AUC 0.9130, Log-Loss 0.3709; it differs from the Spark GBT by 5.5 points on average and by more than 17.7 points on 5% of balls.
 
 ---
 
@@ -247,7 +252,7 @@ The project includes an automated test suite verifying data integrity, cricket r
 3. **Why does Logistic Regression perform as well as Gradient-Boosted Trees?**  
    *Answer:* Our engineered features (required run rate, run rate difference, resources left) already capture the physical non-linearities of a run chase. In such rich feature spaces, linear classifiers with sigmoid activation perform on par with tree ensembles while training in one-fourth the time.
 4. **What is the empirical finding regarding toss advantage?**  
-   *Answer:* Across 2,409 matches, the toss winner won 49.4% of matches — indistinguishable from random chance. Feature importance analysis confirms that once match state is known, toss decision provides zero predictive gain.
+   *Answer:* Across 19,010 limited-overs matches with an outright winner, the toss winner also won 50.4% (approximate 95% interval 49.7% to 51.2%), a raw association. Toss is not a model input, and its effect after allowing for the match state has not been tested.
 5. **What is Win Probability Added (WPA) and its key invariant?**  
    *Answer:* $WPA_t = P_t - P_{t-1}$. Because it is a telescoping sum, the sum of all WPA values across an innings exactly equals the final probability minus the initial probability ($\sum WPA = P_{final} - P_{start}$), verified with 0.0 error across all 17,711 chases.
 

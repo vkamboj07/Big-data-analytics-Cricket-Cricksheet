@@ -53,11 +53,11 @@
 
 ## Slide 5: Big Data Dataset Scale (Cricsheet)
 - **Total Matches Ingested:** 22,818 (19,703 limited-overs, 3,115 test matches)
-- **Total Deliveries Ingested:** 11,492,709 ball-by-ball records (5.98M limited-overs, 5.50M test)
-- **Chase Deliveries Scored:** 2,565,140 deliveries across 17,711 chases with target scores
+- **Total Deliveries Ingested:** 11,539,809 ball-by-ball records x 36 columns (6,033,360 limited-overs, 5,506,449 test)
+- **Chase Deliveries Scored:** 2,565,140 deliveries across 17,711 chases with target scores (the 158 rain-stopped chases are not modelled)
 - **Player Registry:** 594,171 player-match association records
-- **MapReduce Output Scale:** 33,107 aggregated bowler phase records
-- **Head-to-Head Matchups:** 1,168,224 batter-bowler pairings
+- **MapReduce Output Scale:** 33,180 aggregated bowler phase records
+- **Head-to-Head Matchups:** 1,173,395 batter-bowler pairings
 - **Label Balance:** 50.8% chasing team wins vs 49.2% defending team wins (natural balance)
 
 ---
@@ -77,7 +77,7 @@
 - **The Solution:** Explicit StructType schemas in `etl/schema_utils.py` eliminating schema drift.
 - **Deterministic Ordering:** `F.posexplode` generates an immutable `delivery_idx` resolving Cricsheet's re-bowled delivery ambiguity.
 - **Target Fact/Dimension Tables:** Columnar Snappy-compressed Parquet:
-  - `deliveries` (11.5M rows x 35 columns)
+  - `deliveries` (11,539,809 rows x 36 columns)
   - `matches` (22.8k rows x 26 columns)
   - `player_registry` (594k rows x 3 columns)
 
@@ -89,9 +89,10 @@
 - **Cricket Rules Enforced:**
   - Byes & legbyes excluded from bowler runs.
   - Wides & no-balls charged to bowler, but do not increment legal balls.
+  - Only the bowler's own wickets are credited (bowled, caught, lbw, stumped, caught and bowled, hit wicket); run-outs and retirements are not.
   - Dot balls are legal balls with zero runs charged.
 - **Streaming Reducer:** Aggregates totals; computes economy, strike rate, and dot-ball %.
-- **Independent Verification:** Output (33,107 rows) independently recomputed in Spark (`mapreduce/verify_with_spark.py`) — **Zero mismatches across all 33k rows**.
+- **Independent Verification:** Output (33,180 rows) independently recomputed in Spark (`mapreduce/verify_with_spark.py`) and recounted from the raw files — **Zero mismatches across all 33,180 rows**.
 
 ---
 
@@ -106,9 +107,10 @@
 ## Slide 10: Feature Engineering & Leakage Prevention
 - **Chronological Train/Test Split:** Train on seasons < 2021/22 (1,363,580 rows); test on seasons >= 2021/22 (1,201,560 rows). Random split would leak deliveries from the same match.
 - **Leakage-Free Rolling Form:** `Window.partitionBy('player_id').orderBy('match_date').rowsBetween(-10, -1)`. The `-1` upper bound guarantees the match being predicted never enters its own form calculation.
-- **Features (16):**
-  - *Match State (10):* score, wickets down/remaining, balls remaining, CRR, RRR, run rate difference, resources left, runs per wicket needed.
+- **Features (20 numeric, plus match type):**
+  - *Match State (10):* score, wickets down/remaining, balls remaining, CRR, runs required, RRR, run rate difference, resources left, runs per wicket needed.
   - *Momentum (4):* runs and wickets in last 12 and 30 balls (`rowsBetween(-N, -1)`).
+  - *Player Form (4):* striker strike rate and average, non-striker strike rate, bowler economy over previous matches.
   - *Context (2):* `is_female` and `is_international`.
 
 ---
@@ -118,18 +120,19 @@
 
 | Model | ROC-AUC | Brier Score | Log-Loss | ECE | Accuracy | F1 Score | Train Time |
 |---|---|---|---|---|---|---|---|
-| **Logistic Regression** | **0.9140** | **0.1192** | **0.3698** | **0.0093** | **82.6%** | **0.8211** | **19 s** |
-| **Gradient-Boosted Trees** | 0.9133 | 0.1201 | 0.3727 | 0.0164 | 82.5% | 0.8198 | 73 s |
-| **Random Forest** | 0.9054 | 0.1264 | 0.3974 | 0.0333 | 81.9% | 0.8129 | 55 s |
+| **Logistic Regression** | **0.9172** | **0.1170** | **0.3629** | **0.0106** | **82.9%** | **0.8231** | **19 s** |
+| **Gradient-Boosted Trees** | 0.9158 | 0.1183 | 0.3670 | 0.0154 | 82.8% | 0.8223 | 79 s |
+| **Random Forest** | 0.9083 | 0.1245 | 0.3921 | 0.0333 | 82.1% | 0.8149 | 57 s |
 
-- **All Synopsis Targets Met:** AUC $\ge$ 0.82 (0.9133), Brier $\le$ 0.18 (0.1201), Log-Loss $\le$ 0.50 (0.3727).
-- **Finding:** Logistic Regression matches or edges GBT because our feature engineering (RRR, rate difference, resources left) already captures domain non-linearities.
+- **All Synopsis Targets Met (production GBT):** AUC $\ge$ 0.82 (0.9158), Brier $\le$ 0.18 (0.1183), Log-Loss $\le$ 0.50 (0.3670).
+- **Finding:** Logistic Regression matches or edges GBT (wins 9 of 10 held-out seasons on Log-Loss). Likely reason: our feature engineering (RRR, rate difference, resources left) already captures domain non-linearities.
+- **Data Fix (2026-11-28):** The metric gain from this fix comes from counting 5-ball overs (The Hundred) correctly, **not** from the recovered rain-affected matches.
 
 ---
 
 ## Slide 12: Calibration & Win Probability Added (WPA)
-- **The Raw Calibration Gap:** In the 45-85% band, raw models over-predicted chasing wins by 4-6 points.
-- **Isotonic Calibration:** Fitted on first 5 held-out seasons; evaluated on last 5 unseen seasons. Reduced Log-Loss to 0.3682 and ECE to 0.0108.
+- **The Raw Calibration Gap:** In the 45-85% band the raw model still over-predicts chasing wins, by about 6 points for women's internationals, 3 for men's internationals and 2 for women's club matches.
+- **Isotonic Calibration:** Fitted on first 5 held-out seasons; evaluated on last 5 unseen seasons. Raw to isotonic: Log-Loss 0.3660 to 0.3625, ECE 0.0170 to 0.0100.
 - **Probability Clipping [0.005, 0.995]:** Prevents false mathematical certainty in mid-match states.
 - **Win Probability Added (WPA):** $WPA_t = P_t - P_{t-1}$. Measures ball-level leverage.
 - **Mathematical Invariant:** $\sum WPA_t = P_{final} - P_{initial}$ verified across all 17,711 chases with 0.0 telescoping error.
@@ -138,13 +141,17 @@
 
 ## Slide 13: Feature Importance & Context Bias Discovery
 - **Permutation Importance (Increase in Log-Loss when scrambled):**
-  1. *Chase Pressure (RRR, rate diff, runs/wicket):* **+0.749** (DOMINANT)
-  2. *Overs & Wickets in Hand:* +0.021
-  3. *Rolling Player Form:* +0.019
-  4. *Who is Playing (Gender & Level):* +0.017
+  1. *Chase Pressure (runs required, RRR, rate diff, runs/wicket):* **+0.764** (DOMINANT)
+  2. *Rolling Player Form:* +0.018
+  3. *Who is Playing (Gender & Level):* +0.017
+  4. *Overs & Wickets in Hand:* +0.016
   5. *Scoreboard (Score, CRR):* +0.007
   6. *Recent Momentum:* +0.002 (Minimal incremental value)
-- **Empirical Context Discovery:** Debunked the "era shift" hypothesis. Over-optimism was driven by women's cricket doubling its share of data without a gender feature. Adding `is_female` and `is_international` reduced Log-Loss by 0.0053 and cut bias by 60%.
+  - *Values are for the production GBT model.*
+- **Empirical Context Discovery:** Debunked the "era shift" hypothesis: the over-optimism was largely missing gender/level context combined with women's cricket doubling its share of data. Re-run on the fixed data, adding `is_female` and `is_international` to GBT moved Log-Loss from 0.3714 to 0.3668 (-0.0046, 95% CI -0.0066 to -0.0025, better in 9 of 10 seasons).
+  - *GBT 45-85% calibration gap:* women's international +17.1 to +7.2 points (cut about 60%), women's club +10.9 to +2.9 (about 70%).
+  - *Logistic Regression:* Log-Loss -0.0057 (10 of 10 seasons); women's international gap +18.8 to +2.2 points.
+  - *These come from a with/without retrain; the production model's own gaps are on Slide 12.*
 
 ---
 
@@ -161,7 +168,8 @@
   9. Venue & Toss Analytics (Association vs Causation)
   10. Big Data Pipeline Monitoring
   11. Model Evaluation & Reliability Curves
-  12. Real-Time What-If Win Simulator (Runs on Docker/Spark or instant offline inference)
+  12. Real-Time What-If Win Simulator (Runs on Docker/Spark, with a labelled offline fallback model)
+- **What-If Benchmark (Spark GBT):** T20, chasing 180, at 120/4 with 36 balls left: **38.8%** men's international, **29.1%** women's international.
 
 ---
 
@@ -170,5 +178,7 @@
 - **Honest Limitations:**
   - Pseudo-distributed cluster on a single machine (demonstrates architecture, not horizontal speed-up).
   - Historical batch analytics only; no live ball feed.
-  - Batter-bowler matchups are too sparse (83% < 12 balls) to include as reliable ML features.
+  - Batter-bowler matchups are too sparse (880,529 of 1,173,395 pairs under 12 balls) to include as reliable ML features.
+  - 158 rain-stopped chases are not modelled (their target was set after play stopped).
+  - Calibration bias remains for women's matches and men's internationals.
 - **Viva Readiness:** Prepared to explain MapReduce shuffle/sort, Spark lazy evaluation, leakage prevention proofs, calibration mathematics, and contribution breakdown.

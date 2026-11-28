@@ -65,7 +65,7 @@ def venue_columns(df, v, prefix):
                           F.coalesce(F.col(prefix + "venue_prior_matches"), F.lit(0)).cast("double")))
     # The target's run rate minus the ground's par: how demanding is this target HERE?
     return out.withColumn(prefix + "venue_target_gap",
-                          F.col("target_runs") / F.col("innings_overs_cap") - F.col(prefix + "venue_par_rpo"))
+                          F.col("target_runs") * 6.0 / F.col("innings_balls_cap") - F.col(prefix + "venue_par_rpo"))
 
 
 def shuffled_venue_table(v):
