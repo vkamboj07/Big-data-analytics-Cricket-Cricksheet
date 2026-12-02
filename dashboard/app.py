@@ -271,18 +271,32 @@ elif view == "2. ⚔️ Player Arena & 1-on-1 Duel":
             k4.metric("Strike Rate", f"{d['strike_rate']:.1f}")
             k5.metric("Dot Ball %", f"{d['dot_pct']:.1f}%")
 
+            # Pooled ALL rows, and some thinly documented players, have no expected figure.
+            has_expected = pd.notna(d["expected_sr"])
+            has_z = pd.notna(d["z_vs_expected"])
+            expected_text = f"{d['expected_sr']:.1f}" if has_expected else "not available"
+            z_text = f"{d['z_vs_expected']:+.2f}σ" if has_z else "not available"
+
             c_left, c_right = st.columns(2)
             with c_left:
                 st.markdown("#### Tactical Breakdown")
                 st.markdown(
                     f"""
-                    - **Two-Player Expected SR:** `{d['expected_sr']:.1f}`
-                    - **Relative Advantage (z-score):** `{d['z_vs_expected']:+.2f}σ`
+                    - **Two-Player Expected SR:** `{expected_text}`
+                    - **Relative Advantage (z-score):** `{z_text}`
                     - **Sample Reliability Tier:** `{str(d['tier']).upper()}`
                     - **Boundaries:** `{int(d['fours'])}` Fours, `{int(d['sixes'])}` Sixes
                     """
                 )
-                if d["z_vs_expected"] > 1.2:
+                if not has_z:
+                    reason = (
+                        "T20 and ODI strike rates are too different to pool into one expected figure. "
+                        "Choose T20 or ODI for a verdict."
+                        if fam == "ALL" else
+                        "There is not enough other data on these two players to compare this record against."
+                    )
+                    st.info(f"Tactical Verdict: **Not available.** {reason}")
+                elif d["z_vs_expected"] > 1.2:
                     st.success(f"Tactical Verdict: **{sel_batter} holds the upper hand** against {sel_bowler} (+{d['z_vs_expected']:.2f}σ above expected SR).")
                 elif d["z_vs_expected"] < -1.2:
                     st.error(f"Tactical Verdict: **{sel_bowler} dominates this matchup**, suppressing scoring or striking frequently.")
@@ -290,18 +304,19 @@ elif view == "2. ⚔️ Player Arena & 1-on-1 Duel":
                     st.info(f"Tactical Verdict: **Evenly matched battle**. Output closely follows baseline statistical projections.")
 
             with c_right:
-                st.markdown("#### Observed Strike Rate vs Baseline")
+                st.markdown("#### Observed Strike Rate vs Baseline" if has_expected else "#### Observed Strike Rate")
                 chart_df = pd.DataFrame({
                     "Category": ["Observed Matchup", "Expected Baseline"],
                     "Strike Rate": [float(d["strike_rate"]), float(d["expected_sr"])],
-                })
+                }).dropna()
                 comp_bar = (
                     alt.Chart(chart_df)
                     .mark_bar(cornerRadiusEnd=4, height=28)
                     .encode(
                         x=alt.X("Strike Rate:Q", title="Strike Rate"),
                         y=alt.Y("Category:N", title=""),
-                        color=alt.Color("Category:N", scale=alt.Scale(domain=["Observed Matchup", "Expected Baseline"], range=["#1f77b4", "#7f7f7f"])),
+                        # The axis already names each bar, so a legend would only repeat it (and list a missing one).
+                        color=alt.Color("Category:N", legend=None, scale=alt.Scale(domain=["Observed Matchup", "Expected Baseline"], range=["#1f77b4", "#7f7f7f"])),
                         tooltip=["Category", "Strike Rate"],
                     )
                     .properties(height=140)
@@ -338,7 +353,8 @@ elif view == "2. ⚔️ Player Arena & 1-on-1 Duel":
                 st.metric("Total Runs in Over", f"{total_runs} runs", f"{wickets_taken} wicket(s)")
 
                 if wickets_taken > 0:
-                    st.error(f"⚡ **{sel_bowler} strikes!** Dismissed {sel_batter} during the over.")
+                    # Starts with plain words: Streamlit moves a leading emoji out of the message text.
+                    st.error(f"Duel Verdict: **{sel_bowler} strikes!** Dismissed {sel_batter} during the over.", icon="⚡")
                 elif total_runs >= 12:
                     st.success(f"🔥 **{sel_batter} takes charge!** Smashed {total_runs} runs off {sel_bowler}'s over.")
                 else:
@@ -598,39 +614,41 @@ elif view == "5. 📊 Model Performance & Evaluation":
         "Domain-engineered features (required run rate, resources left, rolling form) capture non-linear dynamics."
     )
 
-    c_left, c_right = st.columns(2)
-    with c_left:
-        st.subheader("Probability Calibration Curve")
-        calib = da.calibration_buckets(conn)
-        if not calib.empty:
-            c_chart = (
-                alt.Chart(calib)
-                .mark_line(point=True, color="#1f77b4")
-                .encode(
-                    x=alt.X("raw_pred:Q", title="Predicted Probability"),
-                    y=alt.Y("actual:Q", title="Observed Win Frequency"),
-                    tooltip=["bucket", "n", "raw_pred", "actual", "calibrated_pred"],
-                )
-                .properties(height=260)
+    st.subheader("Probability Calibration Curve")
+    calib = da.calibration_buckets(conn)
+    if not calib.empty:
+        c_chart = (
+            alt.Chart(calib)
+            .mark_line(point=True, color="#1f77b4")
+            .encode(
+                x=alt.X("raw_pred:Q", title="Predicted Probability"),
+                y=alt.Y("actual:Q", title="Observed Win Frequency"),
+                tooltip=["bucket", "n", "raw_pred", "actual", "calibrated_pred"],
             )
-            diag = alt.Chart(pd.DataFrame({"x": [0, 1], "y": [0, 1]})).mark_line(strokeDash=[4, 4], color="#888888").encode(x="x:Q", y="y:Q")
-            st.altair_chart(c_chart + diag, width="stretch")
+            .properties(height=260)
+        )
+        diag = alt.Chart(pd.DataFrame({"x": [0, 1], "y": [0, 1]})).mark_line(strokeDash=[4, 4], color="#888888").encode(x="x:Q", y="y:Q")
+        st.altair_chart(c_chart + diag, width="stretch")
 
-    with c_right:
-        st.subheader("Feature Importance (Permutation Loss)")
-        fi_perm = da.feature_importance(conn, "permutation")
-        if not fi_perm.empty:
-            fi_chart = (
-                alt.Chart(fi_perm.sort_values("importance", ascending=False))
-                .mark_bar(color="#1f77b4")
-                .encode(
-                    x=alt.X("importance:Q", title="Increase in Log-Loss"),
-                    y=alt.Y("name:N", sort="-x", title="Feature"),
-                    tooltip=["name", "importance"],
-                )
-                .properties(height=260)
+    st.subheader("Feature Importance (Permutation Loss)")
+    fi_perm = da.feature_importance(conn, "permutation")
+    if not fi_perm.empty:
+        # One bar per model: the two models' figures are separate measurements, never summed.
+        group_order = fi_perm.groupby("name")["importance"].max().sort_values(ascending=False).index.tolist()
+        fi_chart = (
+            alt.Chart(fi_perm)
+            .mark_bar()
+            .encode(
+                x=alt.X("importance:Q", title="Increase in Log-Loss", stack=None),
+                y=alt.Y("name:N", sort=group_order, title="Feature Group", axis=alt.Axis(labelLimit=220)),
+                yOffset=alt.YOffset("model:N"),
+                color=alt.Color("model:N", title="Model", scale=alt.Scale(range=["#1f77b4", "#ff7f0e"]),
+                                legend=alt.Legend(orient="bottom", columns=1)),
+                tooltip=["name", "model", alt.Tooltip("importance:Q", format=".4f")],
             )
-            st.altair_chart(fi_chart, width="stretch")
+            .properties(height=360)
+        )
+        st.altair_chart(fi_chart, width="stretch")
 
     st.markdown("### Literature Research Gap Alignment")
     st.markdown(

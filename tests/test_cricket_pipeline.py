@@ -332,7 +332,7 @@ class TestCachedData(unittest.TestCase):
 
 class TestDashboard(unittest.TestCase):
     # The app also shows these match verdicts in error boxes; anything else there is a fault.
-    VERDICTS = ("Tactical Verdict", "Situation Diagnosis", "\u26a1 **")
+    VERDICTS = ("Tactical Verdict", "Situation Diagnosis", "Duel Verdict")
 
     def setUp(self):
         absent = missing(PIPELINE_SNAPSHOTS)
