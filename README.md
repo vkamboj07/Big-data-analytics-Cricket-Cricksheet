@@ -44,8 +44,7 @@ This project is submitted for the **CSE 3712: Big Data Analytics** A3 End-Term E
 | **C9: Final Project** | Fully functional application | 5-module Streamlit application with dual data access and verified cache; a REST API with Spark scoring | **COMPLETED** |
 | **C10: Technical Depth** | HDFS, MapReduce, Hive, PySpark, MLlib | Operational 7-stage distributed pipeline spanning the entire Hadoop/Spark ecosystem | **COMPLETED** |
 | **C11: Innovation** | Research gaps & practical application | Real-time in-match probabilities, leakage-free rolling form, context bias discovery | **COMPLETED** |
-| **C12: Presentation** | PPT slides & live demonstration | 15-slide PowerPoint deck (`.pptx`), markdown slides, and 5-minute demo script | **COMPLETED** |
-| **C13: Contribution** | Individual understanding & matrix | Clear role matrix (`docs/CONTRIBUTION_MATRIX.md`), 25 viva Q&As, individual ownership | **COMPLETED** |
+| **C12: Presentation** | PPT slides & live demonstration | 15-slide PowerPoint deck (`.pptx`) | **COMPLETED** |
 
 ---
 
@@ -218,7 +217,8 @@ Launch the dashboard:
    ```bash
    docker compose up -d --build
    export MSYS_NO_PATHCONV=1
-   # Execute full pipeline scripts in order as outlined in docs/RUNNING.md
+   # Then run the pipeline stages in order: hdfs_scripts/, etl/, mapreduce/, hive/, features/, ml/
+   # (the comments at the top of the scripts show how to run them)
    ```
 
 ---
@@ -254,6 +254,4 @@ Launch the dashboard:
 ## Repository Authors & Course Team
 - **Course:** CSE 3712 Big Data Analytics
 - **Repository:** `cricket-analytics-scaffold`
-- **Contribution Matrix:** See [`docs/CONTRIBUTION_MATRIX.md`](docs/CONTRIBUTION_MATRIX.md)
-- **Final Report:** See [`docs/PROJECT_REPORT.md`](docs/PROJECT_REPORT.md)
 - **Presentation Deck:** See [`presentation/Big_Data_Cricket_Analytics_Final_Presentation.pptx`](presentation/Big_Data_Cricket_Analytics_Final_Presentation.pptx)
